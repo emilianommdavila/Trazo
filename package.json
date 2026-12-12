@@ -1,0 +1,32 @@
+{
+  "name": "trazo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs --dev",
+    "start": "node server.mjs",
+    "lan": "npm run build && node server.mjs --lan",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.8.0",
+    "idb-keyval": "^6.2.2",
+    "immer": "^11.2.14",
+    "lib0": "^0.2.121",
+    "lucide-react": "^0.540.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "sirv": "^3.0.2",
+    "ws": "^8.23.2",
+    "y-indexeddb": "^9.0.12",
+    "y-protocols": "^1.0.7",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "typescript": "~5.9.2",
+    "vite": "^7.1.0"
+  }
+}

@@ -1,0 +1,897 @@
+import { createRoot } from 'react-dom/client'
+import { produce } from 'immer'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import {
+  Layers,
+  Folder,
+  ChevronDown,
+  ChevronRight,
+  Check,
+  Undo2,
+  Redo2,
+  Download,
+  Plus,
+  Search,
+  Workflow,
+  PanelLeft,
+  PanelRight,
+  X,
+  Ellipsis,
+  FolderPlus,
+  Trash2,
+  ArrowRight,
+  ArrowLeft,
+  Box,
+  Upload,
+  FilePlus2,
+  Copy,
+  PenLine,
+  HardDrive,
+  HelpCircle,
+  MousePointer2,
+  FolderOpen,
+} from 'lucide-react'
+import { Canvas, type Change, type Selection } from './Canvas'
+import {
+  repository,
+  empty,
+  importProject,
+  uid,
+  size,
+  colors,
+  shapes,
+  type Workspace,
+  type Project,
+  type Item,
+  type Kind,
+} from './model'
+import { MinusCircle as MinusIcon } from 'lucide-react'
+import './style.css'
+import { LiveProject, People, StartSharing, recent } from './Collaboration'
+import type { Room } from './live'
+
+function SymbolIcon({ item }: { item: Item }) {
+  const Icon = shapes[item.kind][1]
+  return <Icon color={colors[item.color][0]} fill={colors[item.color][1]} size={16} />
+}
+type Dialog = { title: string; value?: string; body?: ReactNode; apply?: (value: string) => void }
+function Modal({ dialog, close }: { dialog: Dialog; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    ref.current?.showModal()
+    ref.current?.querySelector('input')?.select()
+  }, [])
+  return (
+    <dialog ref={ref} onCancel={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          const value = String(new FormData(e.currentTarget).get('name') ?? '').trim()
+          if (dialog.value !== undefined && !value) return
+          close()
+          dialog.apply?.(value)
+        }}
+      >
+        <h2>{dialog.title}</h2>
+        {dialog.body}
+        {dialog.value !== undefined && (
+          <input required name="name" defaultValue={dialog.value} autoFocus placeholder="Nombre" />
+        )}
+        <footer>
+          <button type="button" onClick={close}>
+            {dialog.apply ? 'Cancelar' : 'Cerrar'}
+          </button>
+          {dialog.apply && (
+            <button className="primary">{dialog.value !== undefined ? 'Guardar' : 'Eliminar'}</button>
+          )}
+        </footer>
+      </form>
+    </dialog>
+  )
+}
+const none: Selection = { nodes: [] }
+function App({ initial, room, invite = false }: { initial: Workspace; room?: Room; invite?: boolean }) {
+  const [workspace, setWorkspace] = useState(initial)
+  const p = room ? initial.projects[0] : workspace.projects.find((x) => x.id === workspace.active)!
+  const [active, setActive] = useState(p.diagrams[0].id)
+  const d = p.diagrams.find((x) => x.id === active) || p.diagrams[0]
+  const [tabs, setTabs] = useState([d.id])
+  const [selection, select] = useState<Selection>(
+    room ? none : { nodes: d.places.slice(2, 3).map((n) => n.id) },
+  )
+  const item =
+    selection.nodes.length === 1 ? p.items.find((i) => i.id === selection.nodes[0]) : undefined
+  const edge = d.links.find((e) => e.id === selection.edge)
+  const [left, setLeft] = useState(innerWidth >= 740)
+  const [right, setRight] = useState(innerWidth >= 1040)
+  const [query, setQuery] = useState('')
+  const [collapsed, collapse] = useState<string[]>([])
+  const [menu, setMenu] = useState('')
+  const [dialog, ask] = useState<Dialog>()
+  const [status, setStatus] = useState('Guardando…')
+  const input = useRef<HTMLInputElement>(null)
+  const past = useRef<Project[]>([]),
+    future = useRef<Project[]>([])
+  const group = useRef('')
+  const flow = useReactFlow()
+  useEffect(() => {
+    if (room) return
+    let current = true
+    setStatus('Guardando…')
+    repository.save(workspace).then(
+      () => {
+        if (current) setStatus('Guardado local')
+      },
+      () => {
+        if (current) setStatus('Error al guardar')
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [workspace])
+  function replace(project: Project) {
+    setWorkspace({
+      ...workspace,
+      projects: workspace.projects.map((a) => (a.id === p.id ? project : a)),
+    })
+  }
+  function edit(fn: (project: Project) => void, key = '') {
+    if (room) {
+      const next = produce(p, (draft) => {
+        fn(draft)
+      })
+      room.apply(p, next, !!key && key === group.current)
+      group.current = key
+      return
+    }
+    if (!key || key !== group.current) past.current = [...past.current.slice(-59), p]
+    group.current = key
+    future.current = []
+    replace(
+      produce(p, (draft) => {
+        fn(draft)
+      }),
+    )
+  }
+  const change: Change = (fn, key) =>
+    edit((project) => fn(project.diagrams.find((a) => a.id === d.id)!), key)
+  function history(back: boolean) {
+    if (room) {
+      if (back) room.undo.undo()
+      else room.undo.redo()
+      group.current = ''
+      select(none)
+      return
+    }
+    const from = back ? past : future,
+      to = back ? future : past
+    const prev = from.current.pop()
+    if (!prev) return
+    group.current = ''
+    to.current.push(p)
+    replace(prev)
+    select(none)
+  }
+  function switchTo(project: Project, projects = workspace.projects) {
+    setWorkspace({ projects, active: project.id })
+    setTabs([project.diagrams[0].id])
+    setActive(project.diagrams[0].id)
+    select(none)
+    setQuery('')
+    collapse([])
+    past.current = []
+    future.current = []
+    group.current = ''
+  }
+  function insertProject(project: Project) {
+    switchTo(project, [...workspace.projects, project])
+  }
+  function open(id: string, selected?: string) {
+    setActive(id)
+    setTabs((t) => (t.includes(id) ? t : [...t, id]))
+    select(selected ? { nodes: [selected] } : none)
+  }
+  function addDiagram(parent = '') {
+    ask({
+      title: 'Nuevo diagrama',
+      value: `Diagrama ${p.diagrams.length + 1}`,
+      apply: (name) => {
+        const id = uid()
+        edit((a) => a.diagrams.push({ id, parent, name, places: [], links: [] }))
+        open(id)
+        collapse(collapsed.filter((c) => c !== parent))
+        setQuery('')
+      },
+    })
+  }
+  function addFolder(parent = '') {
+    ask({
+      title: 'Nueva carpeta',
+      value: 'Nueva carpeta',
+      apply: (name) => {
+        edit((a) => a.folders.push({ id: uid(), parent, name }))
+        collapse(collapsed.filter((c) => c !== parent))
+        setQuery('')
+      },
+    })
+  }
+  function rename(id: string, name: string) {
+    ask({
+      title: 'Cambiar nombre',
+      value: name,
+      apply: (value) =>
+        edit((a) => {
+          ;[a, ...a.folders, ...a.diagrams, ...a.items].find((o) => o.id === id)!.name = value
+        }),
+    })
+  }
+  function add(kind: Kind, point: { x: number; y: number }, existing?: string) {
+    const id = existing || uid()
+    if (!d.places.some((n) => n.id === id)) {
+      const [w, h] = size(kind)
+      edit((a) => {
+        if (!existing)
+          a.items.push({
+            id,
+            name: shapes[kind][0],
+            kind,
+            description: '',
+            color:
+              kind === 'start' || kind === 'end' ? 2 : kind === 'decision' || kind === 'note' ? 3 : 0,
+          })
+        a.diagrams
+          .find((o) => o.id === d.id)!
+          .places.push({ id, x: point.x - w / 2, y: point.y - h / 2 })
+      })
+    }
+    select({ nodes: [id] })
+  }
+  function remove(global = false) {
+    const ids = selection.nodes
+    edit((a) => {
+      if (global) a.items = a.items.filter((i) => !ids.includes(i.id))
+      for (const view of a.diagrams) {
+        if (!global && d.id !== view.id) continue
+        view.places = view.places.filter((n) => !ids.includes(n.id))
+        view.links = view.links.filter(
+          (l) => l.id !== selection.edge && !ids.includes(l.source) && !ids.includes(l.target),
+        )
+      }
+    })
+    select(none)
+  }
+  function update(patch: Partial<Item>, key = '') {
+    if (item)
+      edit(
+        (a) =>
+          Object.assign(
+            a.items.find((i) => i.id === item.id)!,
+            patch,
+          ),
+        key && item.id + key,
+      )
+  }
+  function download() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = p.name + '.trazo.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (dialog) return
+      const cmd = e.ctrlKey || e.metaKey
+      if (e.key === 'Escape') {
+        setMenu('')
+        select(none)
+      }
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (cmd && ['z', 'y'].includes(e.key.toLowerCase())) {
+        e.preventDefault()
+        history(!e.shiftKey && e.key.toLowerCase() === 'z')
+      }
+      if (
+        e.key === 'Delete' &&
+        (edge || selection.nodes.some((id) => d.places.some((n) => n.id === id)))
+      )
+        remove()
+      if (e.key === 'F2') {
+        e.preventDefault()
+        rename(item?.id || d.id, item?.name || d.name)
+      }
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  })
+  function toggle(id: string) {
+    collapse(collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id])
+  }
+  const needle = query.trim().toLowerCase()
+  const match = (o: { name: string }) => o.name.toLowerCase().includes(needle)
+  function actions(o: Project['folders'][number], folder: boolean) {
+    const blocked = folder
+      ? [...p.diagrams, ...p.folders].some((a) => a.parent === o.id)
+      : p.diagrams.length === 1
+    return (
+      <div className="actions">
+        <button title="Opciones" onClick={() => setMenu(menu === o.id ? '' : o.id)}>
+          <Ellipsis />
+        </button>
+        {menu === o.id && (
+          <div className="menu">
+            {folder && (
+              <>
+                <button onClick={() => addDiagram(o.id)}>
+                  <FilePlus2 />
+                  Nuevo diagrama
+                </button>
+                <button onClick={() => addFolder(o.id)}>
+                  <FolderPlus />
+                  Nueva carpeta
+                </button>
+              </>
+            )}
+            <button onClick={() => rename(o.id, o.name)}>
+              <PenLine />
+              Renombrar
+            </button>
+            <button
+              disabled={blocked}
+              title={blocked ? 'Conservá un diagrama y vaciá las carpetas antes de borrarlas' : ''}
+              onClick={() =>
+                ask({
+                  title: `¿Eliminar ${o.name}?`,
+                  apply: () => {
+                    edit((a) => {
+                      a.diagrams = a.diagrams.filter((v) => v.id !== o.id)
+                      a.folders = a.folders.filter((v) => v.id !== o.id)
+                    })
+                    if (d.id === o.id) open(p.diagrams.find((v) => v.id !== o.id)!.id)
+                  },
+                })
+              }
+            >
+              <Trash2 />
+              Eliminar
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+  function tree(parent: string, level = 0): ReactNode {
+    return (
+      <>
+        {p.folders
+          .filter((o) => o.parent === parent)
+          .map((o) => {
+            const closed = !needle && collapsed.includes(o.id)
+            return (
+              <div key={o.id}>
+                <div
+                  className="row folder"
+                  style={{ paddingLeft: 6 + level * 15 }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    const id = e.dataTransfer.getData('diagram')
+                    if (!p.diagrams.some((a) => a.id === id)) return
+                    edit((a) => {
+                      a.diagrams.find((v) => v.id === id)!.parent = o.id
+                    })
+                    collapse(collapsed.filter((c) => c !== o.id))
+                  }}
+                >
+                  <button onClick={() => toggle(o.id)}>
+                    {closed ? <ChevronRight /> : <ChevronDown />}
+                    {closed ? <Folder /> : <FolderOpen />}
+                    <span>{o.name}</span>
+                  </button>
+                  {actions(o, true)}
+                </div>
+                {!closed && tree(o.id, level + 1)}
+              </div>
+            )
+          })}
+        {p.diagrams
+          .filter((o) => o.parent === parent && match(o))
+          .map((o) => (
+            <div
+              key={o.id}
+              className={'row ' + (o.id === d.id ? 'current' : '')}
+              style={{ paddingLeft: 26 + level * 15 }}
+            >
+              <button
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData('diagram', o.id)}
+                onClick={() => open(o.id)}
+                onDoubleClick={() => rename(o.id, o.name)}
+              >
+                <Workflow />
+                <span>{o.name}</span>
+              </button>
+              {actions(o, false)}
+            </div>
+          ))}
+      </>
+    )
+  }
+  const used = item ? p.diagrams.filter((view) => view.places.some((n) => n.id === item.id)) : []
+  const links = item ? d.links.filter((l) => l.source === item.id || l.target === item.id) : []
+  const shown = p.diagrams.filter((v) => tabs.includes(v.id) || v.id === d.id)
+  const label = (id: string) => p.items.find((i) => i.id === id)?.name
+  return (
+    <main
+      onBlur={() => {
+        group.current = ''
+      }}
+      onClick={(e) => {
+        if (!(e.target as Element).closest('.project, .actions>button')) setMenu('')
+      }}
+    >
+      <header>
+        <div className="brand">
+          <b>
+            <Layers size={23} />
+          </b>
+          Trazo
+        </div>
+        <i />
+        <div className="relative">
+          <button className="project" onClick={() => setMenu(menu === 'projects' ? '' : 'projects')}>
+            <Folder />
+            <span>{p.name}</span>
+            <ChevronDown />
+          </button>
+          {menu === 'projects' && room && (
+            <div className="menu projects">
+              <button onClick={() => rename(p.id, p.name)}>
+                <PenLine />
+                Renombrar proyecto
+              </button>
+              <button onClick={() => location.assign('/')}>
+                <Folder />
+                Mis proyectos locales
+              </button>
+            </div>
+          )}
+          {menu === 'projects' && !room && (
+            <div className="menu projects">
+              <h4>Mis proyectos</h4>
+              {workspace.projects.map((a) => (
+                <button key={a.id} onClick={() => switchTo(a)}>
+                  <Folder />
+                  <span>{a.name}</span>
+                  {p.id === a.id && <Check />}
+                </button>
+              ))}
+              {recent().length > 0 && (
+                <>
+                  <h4>Salas recientes</h4>
+                  {recent().map(([id, name]) => (
+                    <button key={id} onClick={() => location.assign(`/?enter=1#room=${id}`)}>
+                      <Workflow />
+                      <span>{name}</span>
+                    </button>
+                  ))}
+                </>
+              )}
+              <hr />
+              <button
+                onClick={() =>
+                  ask({
+                    title: 'Nuevo proyecto',
+                    value: '',
+                    apply: (name) => insertProject(empty(name)),
+                  })
+                }
+              >
+                <Plus />
+                Nuevo proyecto
+              </button>
+              <button onClick={() => input.current?.click()}>
+                <Upload />
+                Importar JSON
+              </button>
+              <button onClick={() => rename(p.id, p.name)}>
+                <PenLine />
+                Renombrar proyecto
+              </button>
+              <button
+                onClick={() =>
+                  insertProject({ ...structuredClone(p), name: p.name + ' (copia)', id: uid() })
+                }
+              >
+                <Copy />
+                Duplicar proyecto
+              </button>
+              <button
+                disabled={workspace.projects.length === 1}
+                onClick={() =>
+                  ask({
+                    title: `¿Eliminar el proyecto ${p.name}?`,
+                    body: 'Esta acción no se puede deshacer.',
+                    apply: () => {
+                      const rest = workspace.projects.filter((a) => a.id !== p.id)
+                      switchTo(rest[0], rest)
+                    },
+                  })
+                }
+              >
+                <Trash2 />
+                Eliminar proyecto
+              </button>
+            </div>
+          )}
+        </div>
+        <input
+          hidden
+          ref={input}
+          type="file"
+          accept=".json"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file)
+              try {
+                insertProject(importProject(await file.text()))
+              } catch {
+                ask({
+                  title: 'Archivo inválido',
+                  body: 'Seleccioná un proyecto JSON exportado desde Trazo.',
+                })
+              }
+          }}
+        />
+        {!room && (
+          <span className={'status ' + (status.startsWith('Error') ? 'danger' : '')}>
+            <HardDrive size={15} />
+            {status}
+          </span>
+        )}
+        <div className="spacer" />
+        <button
+          title="Deshacer (Ctrl+Z)"
+          disabled={room ? !room.undo.canUndo() : !past.current.length}
+          onClick={() => history(true)}
+        >
+          <Undo2 />
+        </button>
+        <button
+          title="Rehacer (Ctrl+Y)"
+          disabled={room ? !room.undo.canRedo() : !future.current.length}
+          onClick={() => history(false)}
+        >
+          <Redo2 />
+        </button>
+        <i />
+        <button className="export" title="Exportar proyecto JSON" onClick={download}>
+          <Download /> <span>Exportar</span>
+        </button>
+        {room ? <People room={room} project={p} invite={invite} /> : <StartSharing project={p} />}
+      </header>
+      <div className="layout">
+        {left && (
+          <aside className="explorer">
+            <div className="heading">
+              Explorador
+              <div className="spacer" />
+              <button title="Nueva carpeta" onClick={() => addFolder()}>
+                <FolderPlus />
+              </button>
+              <button title="Nuevo diagrama" onClick={() => addDiagram()}>
+                <Plus />
+              </button>
+            </div>
+            <label className="search">
+              <Search size={16} />
+              <input
+                placeholder="Buscar en el proyecto"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <section>{tree('')}</section>
+            <hr />
+            <div className="row folder">
+              <button onClick={() => toggle('items')}>
+                {collapsed.includes('items') ? <ChevronRight /> : <ChevronDown />}
+                <Box />
+                Elementos <small>{p.items.length}</small>
+              </button>
+            </div>
+            {(!collapsed.includes('items') || needle) &&
+              p.items.filter(match).map((i) => (
+                <div key={i.id} className={'row element ' + (item === i ? 'highlight' : '')}>
+                  <button
+                    title="Arrastrá al lienzo para reutilizar"
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
+                    onClick={() => {
+                      select({ nodes: [i.id] })
+                      const n = d.places.find((n) => n.id === i.id)
+                      if (!n) setRight(true)
+                      else {
+                        const [w, h] = size(i.kind)
+                        flow.setCenter(n.x + w / 2, n.y + h / 2, { zoom: flow.getZoom(), duration: 200 })
+                      }
+                    }}
+                  >
+                    <SymbolIcon item={i} />
+                    <span>{i.name || 'Sin nombre'}</span>
+                  </button>
+                </div>
+              ))}
+            <div className="spacer" />
+            <button
+              className="help"
+              onClick={() =>
+                ask({
+                  title: 'Cómo usar Trazo',
+                  body: (
+                    <>
+                      <p>
+                        Elegí una forma de la barra inferior y hacé clic en el lienzo. Para conectar
+                        formas, arrastrá desde uno de los puntos de su borde hasta otro elemento.
+                      </p>
+                      <p>
+                        Arrastrá un elemento del explorador a otro diagrama para reutilizarlo. El nombre,
+                        la descripción y el color se comparten.
+                      </p>
+                      <p>
+                        Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr: quitar del
+                        diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
+                      </p>
+                      <p>
+                        Compartir crea una sala independiente. Las salas se guardan en el servidor y los
+                        proyectos locales en este navegador. Exportá un JSON como copia de seguridad.
+                      </p>
+                    </>
+                  ),
+                })
+              }
+            >
+              <HelpCircle />
+              Ayuda y atajos
+            </button>
+          </aside>
+        )}
+        <article>
+          <nav>
+            <button title="Explorador" onClick={() => setLeft(!left)}>
+              <PanelLeft />
+            </button>
+            <div className="tabs">
+              {shown.map((v) => (
+                <div className={'tab ' + (v.id === d.id ? 'selected' : '')} key={v.id}>
+                  <button onClick={() => open(v.id)} onDoubleClick={() => rename(v.id, v.name)}>
+                    <Workflow />
+                    <span>{v.name}</span>
+                  </button>
+                  {shown.length > 1 && (
+                    <button
+                      title="Cerrar pestaña"
+                      onClick={() => {
+                        const rest = shown.filter((t) => t.id !== v.id).map((t) => t.id)
+                        setTabs(rest)
+                        if (d.id === v.id) open(rest.at(-1)!)
+                      }}
+                    >
+                      <X />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <button title="Crear diagrama" onClick={() => addDiagram(d.parent)}>
+              <Plus />
+            </button>
+            <div className="spacer" />
+            <button title="Inspector" onClick={() => setRight(!right)}>
+              <PanelRight />
+            </button>
+          </nav>
+          <Canvas
+            room={room}
+            key={p.id + d.id}
+            diagram={d}
+            items={p.items}
+            selection={selection}
+            select={select}
+            change={change}
+            add={add}
+          />
+        </article>
+        {right && (
+          <aside className="inspector">
+            <div className="heading">
+              Propiedades
+              <div className="spacer" />
+              <button title="Cerrar inspector" onClick={() => setRight(false)}>
+                <X />
+              </button>
+            </div>
+            {item ? (
+              <div key={item.id}>
+                <section>
+                  <div className="kind">
+                    <SymbolIcon item={item} />
+                    {shapes[item.kind][0]}
+                  </div>
+                  <label>
+                    Nombre
+                    <input
+                      value={item.name}
+                      onChange={(e) => update({ name: e.target.value }, 'name')}
+                    />
+                  </label>
+                  <label>
+                    Descripción
+                    <textarea
+                      placeholder="Agregar descripción…"
+                      value={item.description}
+                      onChange={(e) => update({ description: e.target.value }, 'description')}
+                    />
+                  </label>
+                  <label>Color</label>
+                  <div className="colors">
+                    {colors.map(([color], index) => (
+                      <button
+                        key={color}
+                        style={{ background: color, outlineColor: color }}
+                        title={['Violeta', 'Azul', 'Verde', 'Ámbar', 'Rojo', 'Gris'][index]}
+                        className={item.color === index ? 'picked' : ''}
+                        onClick={() => update({ color: index })}
+                      >
+                        {item.color === index && <Check />}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+                <section>
+                  <h3>
+                    Conexiones <small>{links.length}</small>
+                  </h3>
+                  {links.map((l) => (
+                    <button
+                      className="related"
+                      key={l.id}
+                      onClick={() => select({ nodes: [], edge: l.id })}
+                    >
+                      {l.source === item.id ? <ArrowRight /> : <ArrowLeft />}
+                      <span>{label(l.source === item.id ? l.target : l.source)}</span>
+                    </button>
+                  ))}
+                  {!links.length && <p>Arrastrá desde un punto del borde para conectar.</p>}
+                </section>
+                <section>
+                  <h3>
+                    Usado en <small>{used.length}</small>
+                  </h3>
+                  {used.map((v) => (
+                    <button
+                      className={'related ' + (v.id === d.id ? 'purple' : '')}
+                      key={v.id}
+                      onClick={() => open(v.id, item.id)}
+                    >
+                      <Workflow />
+                      <span>{v.name}</span>
+                    </button>
+                  ))}
+                </section>
+                <section>
+                  {used.includes(d) && (
+                    <button onClick={() => remove()}>
+                      <MinusIcon />
+                      Quitar del diagrama
+                    </button>
+                  )}
+                  <button
+                    className="danger"
+                    onClick={() =>
+                      ask({
+                        title: `¿Eliminar ${item.name} del proyecto?`,
+                        body: 'Se quitará de todos los diagramas junto con sus conexiones.',
+                        apply: () => remove(true),
+                      })
+                    }
+                  >
+                    <Trash2 />
+                    Eliminar del proyecto
+                  </button>
+                </section>
+              </div>
+            ) : edge ? (
+              <section>
+                <h3>Conexión</h3>
+                <p>
+                  {label(edge.source)} → {label(edge.target)}
+                </p>
+                <label>
+                  Etiqueta
+                  <input
+                    value={edge.label}
+                    onChange={(e) =>
+                      change((a) => {
+                        a.links.find((l) => l.id === edge.id)!.label = e.target.value
+                      }, edge.id)
+                    }
+                  />
+                </label>
+                <button className="danger" onClick={() => remove()}>
+                  <Trash2 />
+                  Eliminar conexión
+                </button>
+              </section>
+            ) : selection.nodes.length > 1 ? (
+              <section>
+                <h3>{selection.nodes.length} elementos seleccionados</h3>
+                <button onClick={() => remove()}>Quitar del diagrama</button>
+              </section>
+            ) : (
+              <section>
+                <div className="kind">
+                  <Workflow />
+                  Diagrama
+                </div>
+                <label>
+                  Nombre
+                  <input
+                    value={d.name}
+                    onChange={(e) =>
+                      change((v) => {
+                        v.name = e.target.value
+                      }, d.id)
+                    }
+                  />
+                </label>
+                <p>
+                  {d.places.length} elementos · {d.links.length} conexiones
+                </p>
+                <p>
+                  <MousePointer2 size={16} /> Seleccioná un elemento para editar sus propiedades.
+                </p>
+              </section>
+            )}
+          </aside>
+        )}
+      </div>
+      {dialog && <Modal dialog={dialog} close={() => ask(undefined)} />}
+    </main>
+  )
+}
+const root = createRoot(document.getElementById('root')!)
+const roomId = location.hash.match(/^#room=([a-f0-9-]{36})$/)?.[1]
+window.addEventListener('hashchange', () => location.reload())
+if (roomId)
+  root.render(
+    <LiveProject id={roomId}>
+      {(room, p, invite) => (
+        <ReactFlowProvider>
+          <App room={room} invite={invite} initial={{ projects: [p], active: p.id }} />
+        </ReactFlowProvider>
+      )}
+    </LiveProject>,
+  )
+else
+  repository
+    .load()
+    .then((data) =>
+      root.render(
+        <ReactFlowProvider>
+          <App initial={data} />
+        </ReactFlowProvider>,
+      ),
+    )
+    .catch(() =>
+      root.render(
+        <p>
+          No se pudo abrir el almacenamiento local. Habilitá IndexedDB en tu navegador y recargá la
+          página.
+        </p>,
+      ),
+    )
