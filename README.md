@@ -27,6 +27,15 @@ El servidor debe estar encendido. Este modo está pensado para una red de confia
 4. Creá otro diagrama con `+` y arrastrá un elemento desde el explorador para reutilizarlo. También podés arrastrar un diagrama a una carpeta. En `…` sobre una carpeta podés crear subcarpetas y diagramas.
 5. **Supr** quita la representación y sus conexiones del diagrama actual. **Eliminar del proyecto** elimina el elemento de todos los diagramas. Ctrl+Z y Ctrl+Y deshacen y rehacen durante la sesión del proyecto.
 
+## Ventanas y perspectivas
+
+- Arrastrá una pestaña al borde de otro panel para dividirlo o al centro para agruparlo. La zona violeta anticipa dónde se acoplará. Arrastrá la separación para ajustar el tamaño.
+- Los botones de la derecha de cada grupo permiten hacer flotante la pestaña activa, abrirla en otra ventana para un segundo monitor y maximizar el grupo. Para mover una ventana flotante, arrastrá la barra superior. Para volver, usá **Acoplar**. También hay opciones con clic derecho en la pestaña.
+- En un lienzo, **Ver dos diagramas** abre otro diagrama al lado. Si solo existe uno, te permite crear un segundo diagrama. Podés arrastrar un elemento de un lienzo al otro para reutilizarlo sin quitarlo del primero.
+- **Ventanas** permite reabrir paneles, cambiar de perspectiva, bloquear el arrastre, guardar distribuciones con nombre y volver a la vista de modelado. Cerrar una pestaña no elimina el contenido del proyecto.
+- Distribución y zoom se guardan en este navegador por proyecto o por sala y nombre de participante. En otro equipo se puede usar otra distribución. Las ventanas externas requieren permiso de ventanas emergentes del navegador.
+- Atajos: **Alt+Mayús+V** abre Ventanas, **Alt+Mayús+M** maximiza o restaura el grupo, **Alt+Mayús+F** hace flotante el panel, **Alt+Mayús+R** vuelve a Modelado y **Esc** sale de la maximización.
+
 ## Modelado, trazabilidad y documentación
 
 | Espacio | Uso |

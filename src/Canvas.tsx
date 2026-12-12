@@ -64,7 +64,7 @@ function Cursors({ room, diagram }: { room: Room; diagram: string }) {
   )
 }
 
-function usePresence(room: Room | undefined, diagram: string, selection: Selection) {
+function usePresence(room: Room | undefined, diagram: string, selection: Selection, active: boolean) {
   const [peers, setPeers] = useState<Peer[]>([])
   const pending = useRef<Partial<Presence>>({})
   const timer = useRef<number | undefined>(undefined)
@@ -74,7 +74,10 @@ function usePresence(room: Room | undefined, diagram: string, selection: Selecti
     function flush() {
       window.clearTimeout(timer.current)
       timer.current = undefined
-      room?.publish(pending.current)
+      const state = room?.provider.awareness.getLocalState()
+      if (room && state?.diagram === diagram) room.publish(pending.current)
+      else if (room && pending.current.cursor && !state?.moving)
+        room.publish({ diagram, nodes: selection.nodes, ...pending.current })
       pending.current = {}
     }
     if (immediate) flush()
@@ -101,12 +104,20 @@ function usePresence(room: Room | undefined, diagram: string, selection: Selecti
       window.removeEventListener('blur', clear)
       window.clearTimeout(timer.current)
       room.provider.awareness.off('change', refresh)
-      room.publish({ cursor: undefined, moving: undefined, nodes: [] })
+      if (room.provider.awareness.getLocalState()?.diagram === diagram)
+        room.publish({ diagram: '', cursor: undefined, moving: undefined, nodes: [] })
     }
   }, [room, diagram])
   useEffect(() => {
-    room?.publish({ diagram, nodes: selection.nodes })
-  }, [room, diagram, selection.nodes])
+    if (active)
+      room?.publish({
+        diagram,
+        nodes: selection.nodes,
+        ...(room.provider.awareness.getLocalState()?.diagram === diagram
+          ? {}
+          : { cursor: undefined, moving: undefined }),
+      })
+  }, [room, diagram, selection.nodes, active])
   return { peers, publish }
 }
 
@@ -156,7 +167,13 @@ function Shape({ data, selected }: NodeProps<Node<Item>>) {
 const nodeTypes = { shape: Shape }
 export type Selection = { nodes: string[]; edge?: string }
 export type Change = (mutate: (d: Diagram) => void, merge?: string) => void
+export type Tool = Kind | 'move' | 'hand'
 type Props = {
+  active: boolean
+  viewportKey: string
+  focus?: { id: string; view: string }
+  tool: Tool
+  setTool: (t: Tool) => void
   room?: Room
   diagram: Diagram
   items: Item[]
@@ -166,15 +183,27 @@ type Props = {
   add: (kind: Kind, point: XYPosition, id?: string) => void
 }
 const common: Kind[] = ['task', 'decision', 'start', 'end', 'note', 'text']
-export function Canvas({ diagram, items, selection, select, change, add, room }: Props) {
+export function Canvas({
+  diagram,
+  items,
+  selection,
+  select,
+  change,
+  add,
+  room,
+  active,
+  viewportKey,
+  focus,
+  tool,
+  setTool,
+}: Props) {
   const flow = useReactFlow()
   const { zoom } = useViewport()
   const area = useRef<HTMLDivElement>(null)
-  const [tool, setTool] = useState<Kind | 'move' | 'hand'>('move')
   const [more, setMore] = useState(false)
   const [map, setMap] = useState(false)
   const [drag, setDrag] = useState<Record<string, XYPosition>>({})
-  const { peers, publish } = usePresence(room, diagram.id, selection)
+  const { peers, publish } = usePresence(room, diagram.id, selection, active)
   function locked(id: string) {
     return peers.find(
       (p) => p.moving && Object.hasOwn(p.moving, id) && (!drag[id] || p.id < room!.doc.clientID),
@@ -201,6 +230,7 @@ export function Canvas({ diagram, items, selection, select, change, add, room }:
       type: 'shape',
       width,
       height,
+      measured: { width, height },
       selected: selection.nodes.includes(id),
     }
   })
@@ -238,8 +268,59 @@ export function Canvas({ diagram, items, selection, select, change, add, room }:
   }
   const fitNow = useRef(fit)
   fitNow.current = fit
+  const manual = useRef(false)
+  const dimensions = useRef({ w: 0, h: 0 })
+  function remember() {
+    const { w, h } = dimensions.current
+    if (!w || !h) return
+    const { x, y, zoom } = flow.getViewport()
+    try {
+      localStorage.setItem(viewportKey, JSON.stringify({ x: x - w / 2, y: y - h / 2, zoom }))
+    } catch {
+      /* Storage is optional. */
+    }
+  }
   useEffect(() => {
-    const observer = new ResizeObserver(() => fitNow.current())
+    if (focus?.view !== diagram.id) return
+    const n = nodes.find((n) => n.id === focus.id)
+    if (!n) return
+    const frame = requestAnimationFrame(() => {
+      manual.current = true
+      flow
+        .setCenter(n.position.x + n.width / 2, n.position.y + n.height / 2, {
+          zoom: flow.getZoom(),
+          duration: 180,
+        })
+        .then(remember)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focus])
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      const box = area.current
+      if (!box || !box.clientWidth || !box.clientHeight) return
+      const { w, h } = dimensions.current
+      const width = box.clientWidth,
+        height = box.clientHeight
+      dimensions.current = { w: width, h: height }
+      if (!w) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(viewportKey) || 'null')
+          if (saved && Number.isFinite(saved.zoom)) {
+            manual.current = true
+            flow.setViewport({ x: saved.x + width / 2, y: saved.y + height / 2, zoom: saved.zoom })
+            return
+          }
+        } catch {
+          /* Fit the diagram if the viewport was not saved. */
+        }
+      }
+      if (!manual.current) fitNow.current()
+      else {
+        const { x, y, zoom } = flow.getViewport()
+        flow.setViewport({ x: x + (width - w) / 2, y: y + (height - h) / 2, zoom })
+      }
+    })
     observer.observe(area.current!)
     const cancel = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -257,6 +338,20 @@ export function Canvas({ diagram, items, selection, select, change, add, room }:
     add(kind, flow.screenToFlowPosition({ x, y }), id)
     setTool('move')
   }
+  // A drop on another visible canvas creates a reference in that canvas'
+  // coordinate system; never commit the temporary source drag position.
+  useEffect(() => {
+    const box = area.current!
+    function receive(e: Event) {
+      const { id, x, y } = (e as CustomEvent<XYPosition & { id: string }>).detail
+      const item = byId.get(id)
+      if (!item) return
+      e.preventDefault()
+      drop(item.kind, x, y, id)
+    }
+    box.addEventListener('trazo-reference', receive)
+    return () => box.removeEventListener('trazo-reference', receive)
+  })
   function button(k: Kind) {
     const [name, Icon] = shapes[k]
     return (
@@ -297,6 +392,13 @@ export function Canvas({ diagram, items, selection, select, change, add, room }:
       }}
     >
       <ReactFlow
+        id={diagram.id}
+        onMoveStart={(e) => {
+          if (e) manual.current = true
+        }}
+        onMoveEnd={() => {
+          if (manual.current) remember()
+        }}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -336,8 +438,25 @@ export function Canvas({ diagram, items, selection, select, change, add, room }:
           setDrag(points)
           publish({ moving: points })
         }}
-        onNodeDragStop={(_, __, moving) => {
+        onNodeDragStop={(event, __, moving) => {
           setDrag({})
+          if (moving.length === 1 && 'clientX' in event) {
+            const { clientX: x, clientY: y } = event
+            const target = area.current?.ownerDocument.elementFromPoint(x, y)?.closest('.canvas')
+            if (
+              target &&
+              target !== area.current &&
+              !target.dispatchEvent(
+                new CustomEvent('trazo-reference', {
+                  cancelable: true,
+                  detail: { x, y, id: moving[0].id },
+                }),
+              )
+            ) {
+              publish({ moving: undefined }, true)
+              return
+            }
+          }
           change((d) => {
             for (const n of moving) {
               const place = d.places.find((p) => p.id === n.id)
@@ -412,17 +531,42 @@ export function Canvas({ diagram, items, selection, select, change, add, room }:
         )}
       </div>
       <div className="zoom floating">
-        <button title="Alejar" onClick={() => flow.zoomOut()}>
+        <button
+          title="Alejar"
+          onClick={() => {
+            manual.current = true
+            flow.zoomOut().then(remember)
+          }}
+        >
           <Minus />
         </button>
-        <button title="Zoom al 100%" onClick={() => flow.zoomTo(1)}>
+        <button
+          title="Zoom al 100%"
+          onClick={() => {
+            manual.current = true
+            flow.zoomTo(1).then(remember)
+          }}
+        >
           {Math.round(zoom * 100)}%
         </button>
-        <button title="Acercar" onClick={() => flow.zoomIn()}>
+        <button
+          title="Acercar"
+          onClick={() => {
+            manual.current = true
+            flow.zoomIn().then(remember)
+          }}
+        >
           <Plus />
         </button>
         <i />
-        <button title="Ajustar a pantalla" onClick={fit}>
+        <button
+          title="Ajustar a pantalla"
+          onClick={() => {
+            manual.current = false
+            localStorage.removeItem(viewportKey)
+            fit()
+          }}
+        >
           <Maximize />
         </button>
       </div>

@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { produce } from 'immer'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
+import { ReactFlowProvider } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import {
   Layers,
@@ -15,9 +15,6 @@ import {
   Plus,
   Search,
   Workflow,
-  PanelLeft,
-  PanelRight,
-  X,
   Ellipsis,
   FolderPlus,
   Trash2,
@@ -33,7 +30,7 @@ import {
   MousePointer2,
   FolderOpen,
 } from 'lucide-react'
-import { Canvas, type Change, type Selection } from './Canvas'
+import { Canvas, type Change, type Selection, type Tool } from './Canvas'
 import {
   repository,
   empty,
@@ -53,7 +50,10 @@ import { LiveProject, People, StartSharing, recent } from './Collaboration'
 import type { Room } from './live'
 import { nextCode, schemaOf, typeOf } from './model'
 import { erase, showLinks } from './graph'
-import { Panel, Properties, sections, type Section } from './Panel'
+import { Panel, Properties, type Section } from './Panel'
+import { Desk, canvasId, type Controller } from './Desk'
+import { History, Discussion } from './History'
+import type { Diagram } from './model'
 import './panel.css'
 import { record } from './History'
 
@@ -101,17 +101,20 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const [workspace, setWorkspace] = useState(initial)
   const p = room ? initial.projects[0] : workspace.projects.find((x) => x.id === workspace.active)!
   const [active, setActive] = useState(p.diagrams[0].id)
-  const [section, setSection] = useState<Section>('Modelo')
+  const desk = useRef<Controller | null>(null)
+  const storage = `trazo-layout-v1:${room?.id || p.id}:${authorKey(room)}`
+  const [focus, center] = useState<{ id: string; view: string }>()
+  const [tool, setTool] = useState<Tool>('move')
+  function setSection(section: Section) {
+    desk.current?.show(section)
+  }
   const d = p.diagrams.find((x) => x.id === active) || p.diagrams[0]
-  const [tabs, setTabs] = useState([d.id])
   const [selection, select] = useState<Selection>(
     room ? none : { nodes: d.places.slice(2, 3).map((n) => n.id) },
   )
   const item =
     selection.nodes.length === 1 ? p.items.find((i) => i.id === selection.nodes[0]) : undefined
   const edge = p.relations.find((e) => e.id === selection.edge)
-  const [left, setLeft] = useState(innerWidth >= 740)
-  const [right, setRight] = useState(innerWidth >= 1040)
   const [query, setQuery] = useState('')
   const [collapsed, collapse] = useState<string[]>([])
   const [menu, setMenu] = useState('')
@@ -123,7 +126,6 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const group = useRef('')
   const eventGroup = useRef('')
   const author = room?.provider.awareness.getLocalState()?.user.name || 'Usuario local'
-  const flow = useReactFlow()
   useEffect(() => {
     if (room) return
     let current = true
@@ -167,17 +169,20 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     future.current = []
     replace(next)
   }
-  const change: Change = (fn, key) =>
-    edit((project) => {
-      const view = project.diagrams.find((a) => a.id === d.id)!
-      fn(view)
-      if (view.links.length > d.links.length) {
-        for (const link of view.links.slice(d.links.length)) {
-          const { id, source, target, label } = link
-          project.relations.push({ id, source, target, label, type: 'rule0' })
+  const changeFor =
+    (diagram: Diagram): Change =>
+    (fn, key) =>
+      edit((project) => {
+        const view = project.diagrams.find((a) => a.id === diagram.id)!
+        fn(view)
+        if (view.links.length > diagram.links.length) {
+          for (const link of view.links.slice(diagram.links.length)) {
+            const { id, source, target, label } = link
+            project.relations.push({ id, source, target, label, type: 'rule0' })
+          }
         }
-      }
-    }, key)
+      }, key)
+  const change = changeFor(d)
   function history(back: boolean) {
     if (room) {
       if (back) room.undo.undo()
@@ -196,9 +201,9 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     select(none)
   }
   function switchTo(project: Project, projects = workspace.projects) {
-    setSection('Modelo')
     setWorkspace({ projects, active: project.id })
-    setTabs([project.diagrams[0].id])
+    setTool('move')
+    center(undefined)
     setActive(project.diagrams[0].id)
     select(none)
     setQuery('')
@@ -210,20 +215,19 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   function insertProject(project: Project) {
     switchTo(project, [...workspace.projects, project])
   }
-  function open(id: string, selected?: string) {
-    setSection('Modelo')
+  function open(id: string, selected?: string, beside?: string) {
+    desk.current?.show(canvasId(id), beside)
     setActive(id)
-    setTabs((t) => (t.includes(id) ? t : [...t, id]))
     select(selected ? { nodes: [selected] } : none)
   }
-  function addDiagram(parent = '') {
+  function addDiagram(parent = '', beside?: string) {
     ask({
       title: 'Nuevo diagrama',
       value: `Diagrama ${p.diagrams.length + 1}`,
       apply: (name) => {
         const id = uid()
         edit((a) => a.diagrams.push({ id, parent, name, places: [], links: [] }))
-        open(id)
+        open(id, undefined, beside)
         collapse(collapsed.filter((c) => c !== parent))
         setQuery('')
       },
@@ -250,9 +254,11 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         }),
     })
   }
-  function add(kind: Kind, point: { x: number; y: number }, existing?: string) {
+  function add(view: Diagram, kind: Kind, point: { x: number; y: number }, existing?: string) {
+    if (view.id !== d.id) desk.current?.show(canvasId(view.id))
+    setActive(view.id)
     const id = existing || uid()
-    if (!d.places.some((n) => n.id === id)) {
+    if (!view.places.some((n) => n.id === id)) {
       const [w, h] = size(kind)
       edit((a) => {
         if (!existing)
@@ -260,19 +266,19 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
             id,
             name: shapes[kind][0],
             code: nextCode(a, a.schemas.find((s) => s.id === kind)!.prefix),
-            folder: d.parent,
+            folder: view.parent,
             kind,
             description: '',
             color:
               kind === 'start' || kind === 'end' ? 2 : kind === 'decision' || kind === 'note' ? 3 : 0,
           })
         a.diagrams
-          .find((o) => o.id === d.id)!
+          .find((o) => o.id === view.id)!
           .places.push({ id, x: point.x - w / 2, y: point.y - h / 2 })
         if (existing)
           showLinks(
             a,
-            a.diagrams.find((view) => view.id === d.id)!,
+            a.diagrams.find((v) => v.id === view.id)!,
           )
       })
     }
@@ -457,18 +463,21 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const used = item ? p.diagrams.filter((view) => view.places.some((n) => n.id === item.id)) : []
   const links = item ? p.relations.filter((l) => l.source === item.id || l.target === item.id) : []
   const relationById = new Map(p.relations.map((r) => [r.id, r]))
-  const projected = {
-    ...d,
-    links: d.links.map((l) => {
-      const rel = relationById.get(l.id)!
-      return {
-        ...l,
-        label:
-          rel.label || (rel.type !== 'rule0' ? p.rules.find((r) => r.id === rel.type)?.name : '') || '',
-      }
-    }),
+  function projected(view: Diagram) {
+    return {
+      ...view,
+      links: view.links.map((l) => {
+        const rel = relationById.get(l.id)!
+        return {
+          ...l,
+          label:
+            rel.label ||
+            (rel.type !== 'rule0' ? p.rules.find((r) => r.id === rel.type)?.name : '') ||
+            '',
+        }
+      }),
+    }
   }
-  const shown = p.diagrams.filter((v) => tabs.includes(v.id) || v.id === d.id)
   const label = (id: string) => p.items.find((i) => i.id === id)?.name
   return (
     <main
@@ -620,176 +629,198 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         </button>
         {room ? <People room={room} project={p} invite={invite} /> : <StartSharing project={p} />}
       </header>
-      <div className="sections">
-        {sections.map((s) => (
-          <button key={s} className={section === s ? 'current' : ''} onClick={() => setSection(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
-      {section !== 'Modelo' ? (
-        <Panel
-          author={author}
-          insert={room ? undefined : insertProject}
-          key={p.id}
-          section={section}
-          project={p}
-          diagram={d}
-          selected={item}
-          edit={edit}
-          choose={(id) => select({ nodes: [id] })}
-          go={setSection}
-          open={(id, element) => {
-            open(id, element)
-            setRight(true)
-          }}
-        />
-      ) : (
-        <div className="layout">
-          {left && (
-            <aside className="explorer">
-              <div className="heading">
-                Explorador
-                <div className="spacer" />
-                <button title="Nueva carpeta" onClick={() => addFolder()}>
-                  <FolderPlus />
-                </button>
-                <button title="Nuevo diagrama" onClick={() => addDiagram()}>
-                  <Plus />
-                </button>
+      <Desk
+        key={storage}
+        storage={storage}
+        controller={desk}
+        diagrams={p.diagrams}
+        active={d.id}
+        add={(beside) => addDiagram(d.parent, beside)}
+        activate={(id) => {
+          if (id !== d.id) {
+            setActive(id)
+            select(none)
+          }
+        }}
+        render={(panel) => {
+          if (panel.startsWith('diagram:')) {
+            const view = p.diagrams.find((v) => canvasId(v.id) === panel)
+            if (!view) return null
+            return (
+              <ReactFlowProvider key={view.id}>
+                <article
+                  onPointerDownCapture={() => {
+                    if (view !== d) {
+                      setActive(view.id)
+                      select(none)
+                    }
+                  }}
+                >
+                  <Canvas
+                    room={room}
+                    diagram={projected(view)}
+                    items={p.items}
+                    active={view === d}
+                    viewportKey={storage + ':' + panel}
+                    focus={focus}
+                    tool={tool}
+                    setTool={setTool}
+                    selection={view === d ? selection : none}
+                    select={(s) => {
+                      setActive(view.id)
+                      select(s)
+                    }}
+                    change={changeFor(view)}
+                    add={(kind, point, id) => add(view, kind, point, id)}
+                  />
+                </article>
+              </ReactFlowProvider>
+            )
+          }
+          if (panel === 'Historial')
+            return (
+              <div className="auxiliary">
+                <History p={p} i={item} />
               </div>
-              <label className="search">
-                <Search size={16} />
-                <input
-                  placeholder="Buscar en el proyecto"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </label>
-              <section>{tree('')}</section>
-              <hr />
-              <div className="row folder">
-                <button onClick={() => toggle('items')}>
-                  {collapsed.includes('items') ? <ChevronRight /> : <ChevronDown />}
-                  <Box />
-                  Elementos <small>{p.items.length}</small>
-                </button>
+            )
+          if (panel === 'Comentarios')
+            return (
+              <div className="auxiliary">
+                {item ? (
+                  <>
+                    <h3>{item.name}</h3>
+                    <Discussion key={item.id} p={p} i={item} author={author} edit={edit} />
+                  </>
+                ) : (
+                  <p>Seleccioná un elemento para comentar.</p>
+                )}
               </div>
-              {(!collapsed.includes('items') || needle) &&
-                p.items.filter(match).map((i) => (
-                  <div key={i.id} className={'row element ' + (item === i ? 'highlight' : '')}>
-                    <button
-                      title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
-                      draggable
-                      onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
-                      onClick={() => {
-                        select({ nodes: [i.id] })
-                        const n = d.places.find((n) => n.id === i.id)
-                        if (!n) setRight(true)
-                        else {
-                          const [w, h] = size(i.kind)
-                          flow.setCenter(n.x + w / 2, n.y + h / 2, {
-                            zoom: flow.getZoom(),
-                            duration: 200,
-                          })
-                        }
-                      }}
-                    >
-                      <SymbolIcon item={i} />
-                      <span>{i.name || 'Sin nombre'}</span>
-                    </button>
-                  </div>
+            )
+          if (panel === 'Herramientas')
+            return (
+              <div className="auxiliary palette">
+                <p>Arrastrá una forma a un diagrama o seleccionala y hacé clic en el lienzo.</p>
+                {Object.entries(shapes).map(([kind, [name, Icon]]) => (
+                  <button
+                    className={kind === tool ? 'purple' : ''}
+                    key={kind}
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('shape', kind)}
+                    onClick={() => setTool(tool === kind ? 'move' : (kind as Kind))}
+                  >
+                    <Icon />
+                    {name}
+                  </button>
                 ))}
-              <div className="spacer" />
-              <button
-                className="help"
-                onClick={() =>
-                  ask({
-                    title: 'Cómo usar Trazo',
-                    body: (
-                      <>
-                        <p>
-                          Elegí una forma de la barra inferior y hacé clic en el lienzo. Para conectar
-                          formas, arrastrá desde uno de los puntos de su borde hasta otro elemento.
-                        </p>
-                        <p>
-                          Arrastrá un elemento del explorador a otro diagrama para reutilizarlo. El
-                          nombre, la descripción y el color se comparten.
-                        </p>
-                        <p>
-                          Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr: quitar del
-                          diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
-                        </p>
-                        <p>
-                          Compartir crea una sala independiente. Las salas se guardan en el servidor y
-                          los proyectos locales en este navegador. Exportá un JSON como copia de
-                          seguridad.
-                        </p>
-                      </>
-                    ),
-                  })
-                }
-              >
-                <HelpCircle />
-                Ayuda y atajos
-              </button>
-            </aside>
-          )}
-          <article>
-            <nav>
-              <button title="Explorador" onClick={() => setLeft(!left)}>
-                <PanelLeft />
-              </button>
-              <div className="tabs">
-                {shown.map((v) => (
-                  <div className={'tab ' + (v.id === d.id ? 'selected' : '')} key={v.id}>
-                    <button onClick={() => open(v.id)} onDoubleClick={() => rename(v.id, v.name)}>
-                      <Workflow />
-                      <span>{v.name}</span>
-                    </button>
-                    {shown.length > 1 && (
+              </div>
+            )
+          if (panel !== 'Explorador' && panel !== 'Propiedades')
+            return (
+              <Panel
+                author={author}
+                insert={room ? undefined : insertProject}
+                key={p.id}
+                section={panel as Section}
+                project={p}
+                diagram={d}
+                selected={item}
+                edit={edit}
+                choose={(id) => select({ nodes: [id] })}
+                go={setSection}
+                open={(id, element) => {
+                  open(id, element)
+                }}
+              />
+            )
+          if (panel === 'Explorador')
+            return (
+              <aside className="explorer">
+                <div className="heading">
+                  Proyecto
+                  <div className="spacer" />
+                  <button title="Nueva carpeta" onClick={() => addFolder()}>
+                    <FolderPlus />
+                  </button>
+                  <button title="Nuevo diagrama" onClick={() => addDiagram()}>
+                    <Plus />
+                  </button>
+                </div>
+                <label className="search">
+                  <Search size={16} />
+                  <input
+                    placeholder="Buscar en el proyecto"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </label>
+                <section>{tree('')}</section>
+                <hr />
+                <div className="row folder">
+                  <button onClick={() => toggle('items')}>
+                    {collapsed.includes('items') ? <ChevronRight /> : <ChevronDown />}
+                    <Box />
+                    Elementos <small>{p.items.length}</small>
+                  </button>
+                </div>
+                {(!collapsed.includes('items') || needle) &&
+                  p.items.filter(match).map((i) => (
+                    <div key={i.id} className={'row element ' + (item === i ? 'highlight' : '')}>
                       <button
-                        title="Cerrar pestaña"
+                        title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
+                        draggable
+                        onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
                         onClick={() => {
-                          const rest = shown.filter((t) => t.id !== v.id).map((t) => t.id)
-                          setTabs(rest)
-                          if (d.id === v.id) open(rest.at(-1)!)
+                          select({ nodes: [i.id] })
+                          const n = d.places.find((n) => n.id === i.id)
+                          if (!n) desk.current?.show('Propiedades')
+                          else {
+                            open(d.id, i.id)
+                            center({ view: d.id, id: i.id })
+                          }
                         }}
                       >
-                        <X />
+                        <SymbolIcon item={i} />
+                        <span>{i.name || 'Sin nombre'}</span>
                       </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <button title="Crear diagrama" onClick={() => addDiagram(d.parent)}>
-                <Plus />
-              </button>
-              <div className="spacer" />
-              <button title="Inspector" onClick={() => setRight(!right)}>
-                <PanelRight />
-              </button>
-            </nav>
-            <Canvas
-              room={room}
-              key={p.id + d.id}
-              diagram={projected}
-              items={p.items}
-              selection={selection}
-              select={select}
-              change={change}
-              add={add}
-            />
-          </article>
-          {right && (
-            <aside className="inspector">
-              <div className="heading">
-                Propiedades
+                    </div>
+                  ))}
                 <div className="spacer" />
-                <button title="Cerrar inspector" onClick={() => setRight(false)}>
-                  <X />
+                <button
+                  className="help"
+                  onClick={() =>
+                    ask({
+                      title: 'Cómo usar Trazo',
+                      body: (
+                        <>
+                          <p>
+                            Elegí una forma de la barra inferior y hacé clic en el lienzo. Para conectar
+                            formas, arrastrá desde uno de los puntos de su borde hasta otro elemento.
+                          </p>
+                          <p>
+                            Arrastrá un elemento del explorador a otro diagrama para reutilizarlo. El
+                            nombre, la descripción y el color se comparten.
+                          </p>
+                          <p>
+                            Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr: quitar
+                            del diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
+                          </p>
+                          <p>
+                            Compartir crea una sala independiente. Las salas se guardan en el servidor y
+                            los proyectos locales en este navegador. Exportá un JSON como copia de
+                            seguridad.
+                          </p>
+                        </>
+                      ),
+                    })
+                  }
+                >
+                  <HelpCircle />
+                  Ayuda y atajos
                 </button>
-              </div>
+              </aside>
+            )
+          return (
+            <aside className="inspector">
               {item ? (
                 <div key={item.id}>
                   <section>
@@ -984,12 +1015,15 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                 </section>
               )}
             </aside>
-          )}
-        </div>
-      )}
+          )
+        }}
+      />
       {dialog && <Modal dialog={dialog} close={() => ask(undefined)} />}
     </main>
   )
+}
+function authorKey(room?: Room) {
+  return room?.provider.awareness.getLocalState()?.user.name || 'local'
 }
 const root = createRoot(document.getElementById('root')!)
 const roomId = location.hash.match(/^#room=([a-f0-9-]{36})$/)?.[1]
@@ -998,22 +1032,14 @@ if (roomId)
   root.render(
     <LiveProject id={roomId}>
       {(room, p, invite) => (
-        <ReactFlowProvider>
-          <App room={room} invite={invite} initial={{ projects: [p], active: p.id }} />
-        </ReactFlowProvider>
+        <App room={room} invite={invite} initial={{ projects: [p], active: p.id }} />
       )}
     </LiveProject>,
   )
 else
   repository
     .load()
-    .then((data) =>
-      root.render(
-        <ReactFlowProvider>
-          <App initial={data} />
-        </ReactFlowProvider>,
-      ),
-    )
+    .then((data) => root.render(<App initial={data} />))
     .catch(() =>
       root.render(
         <p>
