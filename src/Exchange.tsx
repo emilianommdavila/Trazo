@@ -189,7 +189,7 @@ export function Scenario({
               id,
               name: `Escenario · ${i.code}`,
               palette: 'activity',
-              parent: i.folder || '',
+              parent: i.id,
               links: [],
               places: [],
             }
@@ -203,7 +203,7 @@ export function Scenario({
                 color: 0,
                 description: '',
                 code: nextCode(p, 'ACT'),
-                folder: i.folder,
+                folder: i.id,
               })
               view.places.push({ id: current, x: 0, y: n * 135 })
               if (previous) relate(p, previous, current, 'rule0')

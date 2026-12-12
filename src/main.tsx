@@ -1,4 +1,7 @@
 import { createRoot } from 'react-dom/client'
+import { createPortal } from 'react-dom'
+import { hierarchy, internal, move } from './hierarchy'
+import './hierarchy.css'
 import { produce } from 'immer'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
@@ -113,6 +116,76 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     desk.current?.show(section)
   }
   const d = p.diagrams.find((x) => x.id === active) || p.diagrams[0]
+  const h = hierarchy(p)
+  const [context, setContext] = useState<{
+    id: string
+    x: number
+    y: number
+    doc: Document
+    view: string
+  }>()
+  const [navigation, navigate] = useState({ ids: [d.id], at: 0 })
+  useEffect(() => {
+    navigate((prev) =>
+      prev.ids[prev.at] === d.id
+        ? prev
+        : { ids: [...prev.ids.slice(0, prev.at + 1), d.id], at: prev.at + 1 },
+    )
+  }, [d.id])
+  useEffect(() => {
+    if (!context) return
+    function outside(e: Event) {
+      if (!(e.target as Element).closest('.node-menu')) setContext(undefined)
+    }
+    context.doc.addEventListener('pointerdown', outside)
+    return () => context.doc.removeEventListener('pointerdown', outside)
+  }, [context])
+  function travel(step: number) {
+    let at = navigation.at + step
+    while (navigation.ids[at] && !p.diagrams.some((v) => v.id === navigation.ids[at])) at += step
+    if (navigation.ids[at]) {
+      navigate({ ...navigation, at })
+      open(navigation.ids[at])
+    }
+  }
+  function reveal(id: string) {
+    const path = h.path(id).map((n) => n.id)
+    collapse((c) => c.filter((k) => !path.includes(k)))
+    setQuery('')
+  }
+  function locate(id: string) {
+    reveal(id)
+    desk.current?.show('Explorador')
+    requestAnimationFrame(() =>
+      Array.from(explorer.current?.querySelectorAll<HTMLElement>('[data-entry]') || [])
+        .find((row) => row.dataset.entry === id)
+        ?.scrollIntoView({ block: 'nearest' }),
+    )
+  }
+  function contextFor(e: React.MouseEvent, id: string, view = d.id) {
+    e.preventDefault()
+    e.stopPropagation()
+    const doc = (e.target as Element).ownerDocument
+    setMenu('')
+    select({ nodes: [id] })
+    setContext({ id, x: e.clientX, y: e.clientY, doc, view })
+  }
+  function reparent(e: React.DragEvent, parent: string) {
+    e.preventDefault()
+    const id =
+      e.dataTransfer.getData('item') ||
+      e.dataTransfer.getData('diagram') ||
+      e.dataTransfer.getData('folder')
+    if (!id) return
+    if (!h.canMove(id, parent)) {
+      alert('No podés mover un contenedor dentro de sí mismo o de sus descendientes.')
+      return
+    }
+    edit((a) => {
+      move(a, id, parent)
+    })
+    reveal(parent)
+  }
   const kit = useKit(storage)
   function chooseTool(id: string) {
     setTool(id)
@@ -211,6 +284,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     select(none)
   }
   function switchTo(project: Project, projects = workspace.projects) {
+    navigate({ ids: [project.diagrams[0].id], at: 0 })
+    setContext(undefined)
     setWorkspace({ projects, active: project.id })
     setTool('move')
     center(undefined)
@@ -226,6 +301,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     switchTo(project, [...workspace.projects, project])
   }
   function open(id: string, selected?: string, beside?: string) {
+    if (h.index.has(id)) reveal(id)
     desk.current?.show(canvasId(id), beside)
     setActive(id)
     select(selected ? { nodes: [selected] } : none)
@@ -239,10 +315,14 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         const palette = String(form.get('palette'))
         kit.remember(palette, 'diagrams')
         const id = uid()
-        edit((a) => a.diagrams.push({ id, parent, name, palette, places: [], links: [] }))
+        edit((a) => {
+          a.diagrams.push({ id, parent, name, palette, places: [], links: [] })
+          const owner = a.items.find((i) => i.id === parent)
+          if (owner && !owner.detail) owner.detail = id
+        })
         open(id, undefined, beside)
         setTool('move')
-        collapse(collapsed.filter((c) => c !== parent))
+        reveal(parent)
         setQuery('')
       },
     })
@@ -300,7 +380,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
       value: name,
       apply: (value) =>
         edit((a) => {
-          ;[a, ...a.folders, ...a.diagrams, ...a.items].find((o) => o.id === id)!.name = value
+          const target = [a, ...a.folders, ...a.diagrams, ...a.items].find((o) => o.id === id)
+          if (target) target.name = value
         }),
     })
   }
@@ -328,19 +409,16 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     }
     if (!existing) {
       kit.remember(kind)
-      const parents = new Set<string>()
-      let parent = view.parent
-      while (parent && !parents.has(parent)) {
-        parents.add(parent)
-        parent = p.folders.find((f) => f.id === parent)?.parent || ''
-      }
-      collapse(collapsed.filter((id) => !parents.has(id)))
-      setQuery('')
+      reveal(view.parent)
     }
     select(result)
   }
   function remove(global = false) {
     const ids = selection.nodes
+    if (global && ids.some((id) => h.children.has(id))) {
+      alert('Mové o eliminá el contenido del elemento primero.')
+      return
+    }
     edit((a) => {
       if (global) {
         a.items = a.items.filter((i) => !ids.includes(i.id))
@@ -380,10 +458,16 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
       if (dialog) return
       const cmd = e.ctrlKey || e.metaKey
       if (e.key === 'Escape') {
+        setContext(undefined)
         setMenu('')
         select(none)
       }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (e.altKey && e.key === 'ArrowUp') {
+        e.preventDefault()
+        const host = h.up(d)
+        if (host) open(host.id)
+      }
       if (cmd && ['z', 'y'].includes(e.key.toLowerCase())) {
         e.preventDefault()
         history(!e.shiftKey && e.key.toLowerCase() === 'z')
@@ -408,10 +492,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const match = (o: { name: string; code?: string }) =>
     `${o.code || ''} ${o.name}`.toLowerCase().includes(needle)
   function actions(o: Project['folders'][number], folder: boolean) {
-    const blocked = folder
-      ? [...p.diagrams, ...p.folders].some((a) => a.parent === o.id) ||
-        p.items.some((i) => i.folder === o.id)
-      : p.diagrams.length === 1
+    const blocked = h.children.has(o.id) || (!folder && p.diagrams.length === 1)
     return (
       <div className="actions">
         <button title="Opciones" onClick={() => setMenu(menu === o.id ? '' : o.id)}>
@@ -419,22 +500,18 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         </button>
         {menu === o.id && (
           <div className="menu">
-            {folder && (
-              <>
-                <button onClick={() => addDiagram(o.id)}>
-                  <FilePlus2 />
-                  Nuevo diagrama
-                </button>
-                <button onClick={() => addInPackage(o.id)}>
-                  <Plus />
-                  Nuevo elemento
-                </button>
-                <button onClick={() => addFolder(o.id)}>
-                  <FolderPlus />
-                  Nuevo paquete
-                </button>
-              </>
-            )}
+            <button onClick={() => addDiagram(o.id)}>
+              <FilePlus2 />
+              Nuevo diagrama
+            </button>
+            <button onClick={() => addInPackage(o.id)}>
+              <Plus />
+              Nuevo elemento
+            </button>
+            <button onClick={() => addFolder(o.id)}>
+              <FolderPlus />
+              Nuevo paquete
+            </button>
             <button onClick={() => rename(o.id, o.name)}>
               <PenLine />
               Renombrar
@@ -449,6 +526,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                     edit((a) => {
                       a.diagrams = a.diagrams.filter((v) => v.id !== o.id)
                       a.folders = a.folders.filter((v) => v.id !== o.id)
+                      for (const i of a.items) if (i.detail === o.id) i.detail = ''
                     })
                     if (d.id === o.id) open(p.diagrams.find((v) => v.id !== o.id)!.id)
                   },
@@ -463,37 +541,41 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
       </div>
     )
   }
+  function branch(id: string) {
+    const closed = !needle && collapsed.includes(id)
+    return h.children.has(id) ? (
+      <button className="tree-toggle" title={closed ? 'Desplegar' : 'Plegar'} onClick={() => toggle(id)}>
+        {closed ? <ChevronRight /> : <ChevronDown />}
+      </button>
+    ) : null
+  }
   function tree(parent: string, level = 0): ReactNode {
+    if (!h.children.has(parent)) return null
     return (
       <>
-        {p.folders
-          .filter((o) => o.parent === parent)
+        {h.children
+          .get(parent)!
+          .filter((o): o is Project['folders'][number] => 'parent' in o && !('places' in o))
           .map((o) => {
             const closed = !needle && collapsed.includes(o.id)
             return (
               <div key={o.id}>
                 <div
+                  data-entry={o.id}
                   className="row folder"
                   style={{ paddingLeft: 6 + level * 15 }}
                   onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    const item = e.dataTransfer.getData('item')
-                    if (p.items.some((i) => i.id === item)) {
-                      edit((a) => {
-                        a.items.find((i) => i.id === item)!.folder = o.id
-                      })
-                      collapse(collapsed.filter((c) => c !== o.id))
-                      return
-                    }
-                    const id = e.dataTransfer.getData('diagram')
-                    if (!p.diagrams.some((a) => a.id === id)) return
-                    edit((a) => {
-                      a.diagrams.find((v) => v.id === id)!.parent = o.id
-                    })
-                    collapse(collapsed.filter((c) => c !== o.id))
+                  onDrop={(e) => reparent(e, o.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setMenu(o.id)
                   }}
                 >
-                  <button onClick={() => toggle(o.id)}>
+                  <button
+                    draggable
+                    onDragStart={(e) => e.dataTransfer.setData('folder', o.id)}
+                    onClick={() => toggle(o.id)}
+                  >
                     {closed ? <ChevronRight /> : <ChevronDown />}
                     {closed ? <Folder /> : <FolderOpen />}
                     <span>{o.name}</span>
@@ -504,57 +586,221 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
               </div>
             )
           })}
-        {p.diagrams
-          .filter((o) => o.parent === parent && match(o))
+        {h.children
+          .get(parent)!
+          .filter((o): o is Diagram => 'places' in o && (match(o) || h.children.has(o.id)))
           .map((o) => (
-            <div
-              key={o.id}
-              className={'row ' + (o.id === d.id ? 'current' : '')}
-              style={{ paddingLeft: 26 + level * 15 }}
-            >
-              <button
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData('diagram', o.id)}
-                onClick={() => open(o.id)}
-                onDoubleClick={() => rename(o.id, o.name)}
+            <div key={o.id}>
+              <div
+                data-entry={o.id}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => reparent(e, o.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setMenu(o.id)
+                }}
+                className={'row ' + (o.id === d.id ? 'current' : '')}
+                style={{ paddingLeft: (h.children.has(o.id) ? 6 : 26) + level * 15 }}
               >
-                <Workflow />
-                <span>{o.name}</span>
-              </button>
-              {actions(o, false)}
+                {branch(o.id)}
+                <button
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData('diagram', o.id)}
+                  onClick={() => open(o.id)}
+                  onDoubleClick={() => rename(o.id, o.name)}
+                >
+                  <Workflow />
+                  <span>{o.name}</span>
+                </button>
+                {actions(o, false)}
+              </div>
+              {(needle || !collapsed.includes(o.id)) && tree(o.id, level + 1)}
             </div>
           ))}
-        {p.items
-          .filter((i) => (i.folder || '') === parent && match(i))
+        {h.children
+          .get(parent)!
+          .filter((i): i is Item => 'kind' in i && (match(i) || h.children.has(i.id)))
           .map((i) => (
-            <div
-              key={i.id}
-              className={'row element ' + (item === i ? 'highlight' : '')}
-              style={{ paddingLeft: 26 + level * 15 }}
-            >
-              <button
-                title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
-                draggable
-                onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
-                onDoubleClick={() => rename(i.id, i.name)}
-                onClick={() => {
-                  select({ nodes: [i.id] })
-                  if (!d.places.some((n) => n.id === i.id)) desk.current?.show('Propiedades')
-                  else {
-                    open(d.id, i.id)
-                    center({ view: d.id, id: i.id })
-                  }
-                }}
+            <div key={i.id}>
+              <div
+                data-entry={i.id}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => reparent(e, i.id)}
+                onContextMenu={(e) => contextFor(e, i.id)}
+                className={'row element ' + (item === i ? 'highlight' : '')}
+                style={{ paddingLeft: (h.children.has(i.id) ? 6 : 26) + level * 15 }}
               >
-                <SymbolIcon item={i} />
-                <span>{i.name || 'Sin nombre'}</span>
-              </button>
+                {branch(i.id)}
+                <button
+                  title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
+                  onDoubleClick={() => rename(i.id, i.name)}
+                  onClick={() => {
+                    select({ nodes: [i.id] })
+                    if (!d.places.some((n) => n.id === i.id)) desk.current?.show('Propiedades')
+                    else {
+                      open(d.id, i.id)
+                      center({ view: d.id, id: i.id })
+                    }
+                  }}
+                >
+                  <SymbolIcon item={i} />
+                  <span>{i.name || 'Sin nombre'}</span>
+                </button>
+                <div className="actions">
+                  <button title="Opciones del elemento" onClick={(e) => contextFor(e, i.id)}>
+                    <Ellipsis />
+                  </button>
+                </div>
+              </div>
+              {(needle || !collapsed.includes(i.id)) && tree(i.id, level + 1)}
             </div>
           ))}
       </>
     )
   }
   const used = item ? p.diagrams.filter((view) => view.places.some((n) => n.id === item.id)) : []
+  function itemMenu() {
+    if (!context) return null
+    const { id, x, y, doc, view } = context
+    const n = p.items.find((i) => i.id === id)
+    if (!n) return null
+    const child = internal(p, n)
+    const place = p.diagrams.find((v) => v.id === view)?.places.find((a) => a.id === id)
+    const height = Math.min(510, doc.documentElement.clientHeight - 20)
+    function convert(subprocess: boolean) {
+      edit((a) => {
+        const target = a.items.find((i) => i.id === id)!
+        target.composite = true
+        target.subprocess = subprocess
+      })
+    }
+    return createPortal(
+      <div
+        className="menu node-menu"
+        style={{
+          left: Math.max(6, Math.min(x, doc.documentElement.clientWidth - 263)),
+          top: Math.max(6, Math.min(y, doc.documentElement.clientHeight - height - 10)),
+          maxHeight: height,
+        }}
+        onClick={() => setContext(undefined)}
+      >
+        <h4>{n.name}</h4>
+        <button onClick={() => rename(id, n.name)}>Cambiar nombre · F2</button>
+        {child && (
+          <>
+            <button onClick={() => open(child.id)}>Abrir diagrama interno</button>
+            <button onClick={() => open(child.id, undefined, canvasId(view))}>Abrir al lado</button>
+            {place && (
+              <button
+                onClick={() =>
+                  edit((a) => {
+                    const target = a.diagrams
+                      .find((v) => v.id === view)!
+                      .places.find((a) => a.id === id)!
+                    target.expanded = !target.expanded
+                  })
+                }
+              >
+                {place.expanded ? 'Contraer' : 'Expandir'} contenido
+              </button>
+            )}
+          </>
+        )}
+        <hr />
+        <button onClick={() => addDiagram(id)}>Nuevo diagrama interno</button>
+        <button onClick={() => addInPackage(id)}>Nuevo elemento hijo</button>
+        <button onClick={() => addFolder(id)}>Nuevo paquete</button>
+        <button
+          onClick={() =>
+            ask({
+              title: 'Vincular diagrama existente',
+              body: (
+                <select
+                  aria-label="Diagrama a vincular"
+                  defaultValue={child?.id || ''}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    edit((a) => {
+                      a.items.find((i) => i.id === id)!.detail = value
+                    })
+                    ask(undefined)
+                  }}
+                >
+                  <option value="">Automático</option>
+                  {p.diagrams
+                    .filter((v) => !v.places.some((a) => a.id === id))
+                    .map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}
+                      </option>
+                    ))}
+                </select>
+              ),
+            })
+          }
+        >
+          Vincular diagrama existente
+        </button>
+        <hr />
+        <button onClick={() => convert(false)}>Convertir en elemento compuesto</button>
+        <button onClick={() => convert(true)}>Convertir en subproceso</button>
+        {n.folder && (
+          <button
+            onClick={() => {
+              locate(n.folder!)
+              if (p.items.some((i) => i.id === n.folder)) select({ nodes: [n.folder!] })
+            }}
+          >
+            Ir al contenedor padre
+          </button>
+        )}
+        <button onClick={() => locate(id)}>Localizar en el explorador</button>
+        <button onClick={() => desk.current?.show('Propiedades')}>Propiedades</button>
+      </div>,
+      doc.body,
+    )
+  }
+  function breadcrumbs(view: Diagram) {
+    const up = h.up(view)
+    return (
+      <div className="crumbs">
+        <button title="Atrás" disabled={!navigation.at} onClick={() => travel(-1)}>
+          ←
+        </button>
+        <button
+          title="Adelante"
+          disabled={navigation.at === navigation.ids.length - 1}
+          onClick={() => travel(1)}
+        >
+          →
+        </button>
+        <button title="Subir (Alt+↑)" disabled={!up} onClick={() => up && open(up.id)}>
+          ↑
+        </button>
+        {h.path(view.parent).map((n) => (
+          <button
+            key={n.id}
+            onClick={() => {
+              if ('places' in n) open(n.id)
+              else if ('kind' in n) {
+                const host = p.diagrams.find((v) => v.places.some((a) => a.id === n.id))
+                if (host) open(host.id, n.id)
+                else {
+                  select({ nodes: [n.id] })
+                  locate(n.id)
+                }
+              } else locate(n.id)
+            }}
+          >
+            {n.name} ›
+          </button>
+        ))}
+        <span>{view.name}</span>
+      </div>
+    )
+  }
   const links = item ? p.relations.filter((l) => l.source === item.id || l.target === item.id) : []
   const relationById = new Map(p.relations.map((r) => [r.id, r]))
   function projected(view: Diagram) {
@@ -754,7 +1000,12 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                     }
                   }}
                 >
+                  {breadcrumbs(view)}
                   <Canvas
+                    rename={rename}
+                    context={(e, id) => contextFor(e, id, view.id)}
+                    enter={(id) => open(id)}
+                    createInner={(id) => addDiagram(id)}
                     room={room}
                     diagram={projected(view)}
                     items={p.items}
@@ -832,7 +1083,11 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
           if (panel === 'Explorador')
             return (
               <aside className="explorer" ref={explorer}>
-                <div className="heading">
+                <div
+                  className="heading"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => reparent(e, '')}
+                >
                   Proyecto
                   <div className="spacer" />
                   <button title="Nuevo paquete" onClick={() => addFolder()}>
@@ -931,8 +1186,10 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                       Ver trazabilidad
                     </button>
                     <Properties p={p} i={item} update={update} />
-                    {item.detail && p.diagrams.some((v) => v.id === item.detail) && (
-                      <button className="purple" onClick={() => open(item.detail!)}>
+                    <button onClick={() => addDiagram(item.id)}>Nuevo diagrama interno</button>
+                    <button onClick={() => addInPackage(item.id)}>Nuevo elemento hijo</button>
+                    {internal(p, item) && (
+                      <button className="purple" onClick={() => open(internal(p, item)!.id)}>
                         Abrir diagrama interno
                       </button>
                     )}
@@ -1104,6 +1361,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         }}
       />
       {dialog && <Modal dialog={dialog} close={() => ask(undefined)} />}
+      {itemMenu()}
     </main>
   )
 }

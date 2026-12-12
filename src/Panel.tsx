@@ -21,6 +21,7 @@ import { ImportRows, Scenario } from './Exchange'
 import { Discussion } from './History'
 import { Library } from './Library'
 import { ToolSettings } from './Toolbox'
+import { hierarchy } from './hierarchy'
 
 export const sections = [
   'Modelo',
@@ -94,6 +95,7 @@ export function Properties({
   i: Item
   update: (patch: Partial<Item>, key?: string) => void
 }) {
+  const h = hierarchy(p)
   return (
     <div className="fields">
       <label>
@@ -113,25 +115,32 @@ export function Properties({
         <input value={i.owner || ''} onChange={(e) => update({ owner: e.target.value }, 'owner')} />
       </label>
       <label>
-        Paquete
+        Contenedor
         <select value={i.folder || ''} onChange={(e) => update({ folder: e.target.value })}>
-          <option value="">Sin paquete</option>
-          {p.folders.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name}
-            </option>
-          ))}
+          <option value="">Raíz del proyecto</option>
+          {[...h.index.values()]
+            .filter((f) => h.canMove(i.id, f.id))
+            .map((f) => (
+              <option key={f.id} value={f.id}>
+                {h
+                  .path(f.id)
+                  .map((n) => n.name)
+                  .join(' › ')}
+              </option>
+            ))}
         </select>
       </label>
       <label>
         Diagrama interno
         <select value={i.detail || ''} onChange={(e) => update({ detail: e.target.value })}>
-          <option value="">Ninguno</option>
-          {p.diagrams.map((d) => (
-            <option value={d.id} key={d.id}>
-              {d.name}
-            </option>
-          ))}
+          <option value="">Automático</option>
+          {p.diagrams
+            .filter((d) => !d.places.some((n) => n.id === i.id))
+            .map((d) => (
+              <option value={d.id} key={d.id}>
+                {d.name}
+              </option>
+            ))}
         </select>
       </label>
       <label>
@@ -213,12 +222,13 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
   const [schema, setSchema] = useState('requirement')
   const [name, setName] = useState('')
   const [checked, check] = useState<string[]>([])
+  const h = hierarchy(p)
   const list = p.items.filter(
     (item) =>
       (!filter.type || typeOf(item) === filter.type) &&
       (!filter.status || (item.status || statuses[0]) === filter.status) &&
       (!filter.priority || (item.priority || 'Media') === filter.priority) &&
-      (!filter.folder || item.folder === filter.folder) &&
+      (!filter.folder || h.path(item.folder || '').some((n) => n.id === filter.folder)) &&
       (!filter.issue || issues(p, item).includes(filter.issue)) &&
       Object.values(item).join(' ').toLowerCase().includes(filter.text.toLowerCase()),
   )
@@ -546,6 +556,12 @@ function Trace({ project: p, diagram, selected, edit, choose, open, go }: Props)
       <div className="split">
         <div className="paper">
           <h2>{label(start)}</h2>
+          <p>
+            {hierarchy(p)
+              .path(start.id)
+              .map((n) => n.name)
+              .join(' › ')}
+          </p>
           <p>{start.description}</p>
           <div className="bar">
             <button
@@ -676,6 +692,8 @@ function Trace({ project: p, diagram, selected, edit, choose, open, go }: Props)
   )
 }
 function Matrix({ project: p, edit, diagram }: Props) {
+  const [scope, setScope] = useState('')
+  const h = hierarchy(p)
   const [filter, set] = useState({ from: '', to: '', rule: '', missing: false })
   const rule = p.rules.find((r) => r.id === filter.rule)
   const cols = p.items.filter((i) => !filter.to || typeOf(i) === filter.to)
@@ -689,7 +707,11 @@ function Matrix({ project: p, edit, diagram }: Props) {
       const k = key(r.source, r.target)
       links.set(k, [...(links.get(k) || []), r])
     }
-  const source = p.items.filter((i) => !filter.from || typeOf(i) === filter.from)
+  const source = p.items.filter(
+    (i) =>
+      (!filter.from || typeOf(i) === filter.from) &&
+      (!scope || h.path(i.folder || '').some((n) => n.id === scope)),
+  )
   const uncovered = source.filter((i) => !covered.has(i.id))
   const rows = filter.missing ? uncovered : source
   const [page, pageTo] = useState(0)
@@ -709,6 +731,26 @@ function Matrix({ project: p, edit, diagram }: Props) {
         Destino
         <select value={filter.to} onChange={(e) => set({ ...filter, to: e.target.value })}>
           {types(p)}
+        </select>
+        <select
+          aria-label="Contenedor de origen"
+          value={scope}
+          onChange={(e) => {
+            setScope(e.target.value)
+            pageTo(0)
+          }}
+        >
+          <option value="">Todo el proyecto</option>
+          {[...h.index.values()]
+            .filter((n) => h.children.has(n.id))
+            .map((n) => (
+              <option key={n.id} value={n.id}>
+                {h
+                  .path(n.id)
+                  .map((x) => x.name)
+                  .join(' › ')}
+              </option>
+            ))}
         </select>
         <select
           aria-label="Relación de matriz"

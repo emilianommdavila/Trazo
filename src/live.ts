@@ -54,8 +54,6 @@ function read(root: Row): Project {
   const items = rows<Item>(root, 'items')
   const folders = rows<Folder>(root, 'folders')
   const itemIds = new Set(items.map((i) => i.id))
-  const folderIds = new Set(folders.map((f) => f.id))
-  for (const folder of folders) if (!folderIds.has(folder.parent)) folder.parent = ''
   const diagrams = Array.from((root.get('diagrams') as Table).values(), (row) => {
     const places = rows<Place>(row, 'places').filter((p) => itemIds.has(p.id))
     const ids = new Set(places.map((n) => n.id))
@@ -65,7 +63,7 @@ function read(root: Row): Project {
       id: row.get('id') as string,
       name: row.get('name') as string,
       palette: row.get('palette') as string | undefined,
-      parent: folderIds.has(parent) ? parent : '',
+      parent,
       places,
       links,
     }

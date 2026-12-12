@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { hierarchy } from './hierarchy'
 import { FileDown, Plus, Printer, Save } from 'lucide-react'
 import {
   colors,
@@ -62,7 +63,7 @@ async function png(svg: SVGSVGElement) {
     URL.revokeObjectURL(url)
   }
 }
-function Drawing({ p, d }: { p: Project; d: Diagram }) {
+export function Drawing({ p, d, instance = 'report' }: { p: Project; d: Diagram; instance?: string }) {
   if (!d.places.length) return null
   const boxes = d.places.map((n) => {
     const item = p.items.find((i) => i.id === n.id)!
@@ -73,7 +74,7 @@ function Drawing({ p, d }: { p: Project; d: Diagram }) {
     top = Math.min(...boxes.map((b) => b.y)) - 65
   const w = Math.max(...boxes.map((b) => b.x + b.w)) + 65 - left,
     h = Math.max(...boxes.map((b) => b.y + b.h)) + 65 - top
-  const prefix = 'report-' + d.id + '-'
+  const prefix = instance + '-' + d.id + '-'
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -183,9 +184,10 @@ export function Reports({ project: p, diagram, edit }: Props) {
   const body = useRef<HTMLTextAreaElement>(null)
   const [error, warn] = useState('')
   const drawing = p.diagrams.find((v) => v.id === view)
+  const h = hierarchy(p)
+  const within = (i: Item, id: string) => !id || h.path(i.folder || '').some((n) => n.id === id)
   const filtered = p.items.filter(
-    (i) =>
-      (!type || typeOf(i) === type) && (!folder || i.folder === folder) && (!single || single === i.id),
+    (i) => (!type || typeOf(i) === type) && within(i, folder) && (!single || single === i.id),
   )
   const parts = p.saved.filter((x) => x.category === `section:${report.id}`)
   const groups = parts.map((part) => {
@@ -194,9 +196,7 @@ export function Reports({ project: p, diagram, edit }: Props) {
       heading: part.name,
       items: p.items.filter(
         (i) =>
-          (!q.type || typeOf(i) === q.type) &&
-          (!q.folder || q.folder === i.folder) &&
-          (!q.single || q.single === i.id),
+          (!q.type || typeOf(i) === q.type) && within(i, q.folder) && (!q.single || q.single === i.id),
       ),
     }
   })
@@ -348,11 +348,13 @@ export function Reports({ project: p, diagram, edit }: Props) {
         </select>
         <select value={folder} onChange={(e) => group(e.target.value)}>
           <option value="">Todas las carpetas</option>
-          {p.folders.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name}
-            </option>
-          ))}
+          {[...h.index.values()]
+            .filter((n) => h.children.has(n.id))
+            .map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
         </select>
         <select value={single} onChange={(e) => one(e.target.value)}>
           <option value="">Todos los elementos</option>

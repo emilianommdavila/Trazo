@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect, type CSSProperties } from 'react'
+import { useState, useRef, useEffect, type CSSProperties, type ReactNode } from 'react'
+import { internal, spaceForPreviews } from './hierarchy'
+import { Drawing } from './Reports'
 import {
   ReactFlow,
   Background,
@@ -134,7 +136,10 @@ const icons: Record<string, typeof Play> = {
   end: Square,
 }
 const sides = { t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }
-function Shape({ data, selected }: NodeProps<Node<Item>>) {
+function Shape({
+  data,
+  selected,
+}: NodeProps<Node<Item & { controls?: ReactNode; expanded?: boolean }>>) {
   const { kind, color, name, description } = data
   const Icon = Object.hasOwn(icons, data.icon || kind)
     ? icons[data.icon || kind]
@@ -145,41 +150,47 @@ function Shape({ data, selected }: NodeProps<Node<Item>>) {
   return (
     <div
       data-template={data.template}
-      className={`shape ${kind} ${selected ? 'chosen' : ''}`}
+      data-subprocess={data.subprocess || data.template === 'subprocess' || undefined}
+      className={`shape ${data.expanded ? 'expanded-node' : kind} ${selected ? 'chosen' : ''}`}
       style={{ '--border': border, '--fill': fill, '--ink': ink } as CSSProperties}
     >
-      {kind === 'decision' && (
-        <svg viewBox="0 0 152 106">
-          <path
-            d="M72 3 Q76 0 80 3 L148 49 Q154 53 148 57 L80 103 Q76 106 72 103 L4 57 Q-2 53 4 49Z"
-            fill={fill}
-            stroke={border}
-            strokeWidth="1.6"
-          />
-        </svg>
-      )}
-      {Icon && (
-        <Icon
-          size={kind === 'start' || kind === 'end' ? 14 : 19}
-          fill={kind === 'start' || kind === 'end' ? ink : 'none'}
-          color={ink}
-        />
-      )}
-      {data.image ? (
-        <img src={data.image} alt={name} draggable={false} />
-      ) : (
-        <span>{name || 'Sin nombre'}</span>
-      )}
-      {data.template === 'entity' && (data.field_entity0 || data.field_entity1) ? (
+      {!data.expanded && (
         <>
-          <small>{data.field_entity0}</small>
-          <small>{data.field_entity1}</small>
+          {kind === 'decision' && (
+            <svg viewBox="0 0 152 106">
+              <path
+                d="M72 3 Q76 0 80 3 L148 49 Q154 53 148 57 L80 103 Q76 106 72 103 L4 57 Q-2 53 4 49Z"
+                fill={fill}
+                stroke={border}
+                strokeWidth="1.6"
+              />
+            </svg>
+          )}
+          {Icon && (
+            <Icon
+              size={kind === 'start' || kind === 'end' ? 14 : 19}
+              fill={kind === 'start' || kind === 'end' ? ink : 'none'}
+              color={ink}
+            />
+          )}
+          {data.image ? (
+            <img src={data.image} alt={name} draggable={false} />
+          ) : (
+            <span>{name || 'Sin nombre'}</span>
+          )}
+          {data.template === 'entity' && (data.field_entity0 || data.field_entity1) ? (
+            <>
+              <small>{data.field_entity0}</small>
+              <small>{data.field_entity1}</small>
+            </>
+          ) : (
+            !data.image &&
+            (kind === 'entity' || kind === 'note') &&
+            description && <small>{description}</small>
+          )}
         </>
-      ) : (
-        !data.image &&
-        (kind === 'entity' || kind === 'note') &&
-        description && <small>{description}</small>
       )}
+      {data.controls}
       {Object.entries(sides).map(([id, position]) => (
         <Handle key={id} id={id} type="source" position={position} />
       ))}
@@ -191,6 +202,10 @@ export type Selection = { nodes: string[]; edge?: string }
 export type Change = (mutate: (d: Diagram) => void, merge?: string) => void
 export type Tool = string
 type Props = {
+  rename: (id: string, name: string) => void
+  context: (event: React.MouseEvent, id: string) => void
+  enter: (id: string) => void
+  createInner: (id: string) => void
   active: boolean
   viewportKey: string
   focus?: { id: string; view: string }
@@ -214,6 +229,10 @@ type Props = {
   ) => void
 }
 export function Canvas({
+  rename,
+  context,
+  enter,
+  createInner,
   project,
   bar: common,
   toolbox,
@@ -253,15 +272,60 @@ export function Canvas({
     )
   }
   const byId = new Map(items.map((i) => [i.id, i]))
-  const nodes = diagram.places.map(({ id, x, y }) => {
+  const previews = new Set<string>()
+  const nodes = diagram.places.map(({ id, x, y, expanded }) => {
     const data = byId.get(id)!
-    const [width, height] = itemSize(data)
+    const child = internal(project, data)
+    const preview = expanded && child
+    if (preview) previews.add(id)
+    const [width, height] = preview ? [420, 270] : itemSize(data)
+    const controls =
+      child || data.composite || data.subprocess || data.template === 'subprocess' ? (
+        <>
+          {preview && (
+            <>
+              <strong>{data.name}</strong>
+              <div className="subview">
+                {preview.places.length ? (
+                  <Drawing p={project} d={preview} instance={diagram.id + '-' + id} />
+                ) : (
+                  'Diagrama vacío'
+                )}
+              </div>
+            </>
+          )}
+          <div
+            className="inner-controls nodrag nopan"
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              title={child ? 'Entrar al diagrama interno' : 'Crear diagrama interno'}
+              onClick={() => (child ? enter(child.id) : createInner(id))}
+            >
+              ↳
+            </button>
+            {child && (
+              <button
+                title={preview ? 'Contraer contenido' : 'Expandir contenido'}
+                onClick={() =>
+                  change((v) => {
+                    v.places.find((n) => n.id === id)!.expanded = !expanded
+                  })
+                }
+              >
+                {preview ? '⊟' : '⊞'}
+              </button>
+            )}
+          </div>
+        </>
+      ) : null
     const owner = locked(id)
     const other = owner || peers.find((p) => p.nodes.includes(id))
     return {
       id,
-      data,
-      position: owner?.moving?.[id] || drag[id] || { x, y },
+      data: controls ? { ...data, controls, expanded: !!preview } : data,
+      position: { x: preview ? x + (itemSize(data)[0] - width) / 2 : x, y },
       zIndex: ['boundary', 'lane', 'pool', 'fragment', 'composite'].includes(data.template || '')
         ? -1
         : 0,
@@ -280,6 +344,14 @@ export function Canvas({
       selected: selection.nodes.includes(id),
     }
   })
+  spaceForPreviews(nodes, previews)
+  const offsets = new Map(
+    nodes.map((n, k) => [
+      n.id,
+      { x: n.position.x - diagram.places[k].x, y: n.position.y - diagram.places[k].y },
+    ]),
+  )
+  for (const n of nodes) n.position = locked(n.id)?.moving?.[n.id] || drag[n.id] || n.position
   const edges = routes(diagram.links, diagram.places).map((e) => {
     const selected = e.id === selection.edge
     const color = selected ? '#624bea' : '#78859a'
@@ -317,6 +389,12 @@ export function Canvas({
   const fitNow = useRef(fit)
   fitNow.current = fit
   const manual = useRef(false)
+  const previewKey = JSON.stringify([...previews])
+  useEffect(() => {
+    if (manual.current) return
+    const frame = requestAnimationFrame(() => fitNow.current())
+    return () => cancelAnimationFrame(frame)
+  }, [previewKey])
   const dimensions = useRef({ w: 0, h: 0 })
   function remember() {
     const { w, h } = dimensions.current
@@ -478,6 +556,13 @@ export function Canvas({
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        zoomOnDoubleClick={false}
+        onNodeDoubleClick={(e, node) => {
+          if (tool !== 'move' || (e.target as Element).closest('button')) return
+          e.stopPropagation()
+          rename(node.id, byId.get(node.id)!.name)
+        }}
+        onNodeContextMenu={(e, node) => context(e, node.id)}
         minZoom={0.1}
         maxZoom={3}
         connectionMode={ConnectionMode.Loose}
@@ -552,7 +637,11 @@ export function Canvas({
           change((d) => {
             for (const n of moving) {
               const place = d.places.find((p) => p.id === n.id)
-              if (place && !locked(n.id)) Object.assign(place, n.position)
+              const offset = offsets.get(n.id)
+              if (place && offset && !locked(n.id)) {
+                place.x = n.position.x - offset.x
+                place.y = n.position.y - offset.y
+              }
             }
           })
           publish({ moving: undefined }, true)

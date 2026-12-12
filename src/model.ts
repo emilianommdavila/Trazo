@@ -1,4 +1,5 @@
 import { get, getMany, setMany, delMany } from 'idb-keyval'
+import { normalizeTree } from './hierarchy'
 import { extraSchemas, extraRules } from './catalog'
 import {
   Circle,
@@ -49,9 +50,11 @@ export type Item = {
   owner?: string
   url?: string
   detail?: string
+  composite?: boolean
+  subprocess?: boolean
   [key: `field_${string}`]: string | undefined
 }
-export type Place = { id: string; x: number; y: number }
+export type Place = { id: string; x: number; y: number; expanded?: boolean }
 export type Link = {
   id: string
   source: string
@@ -220,13 +223,14 @@ export function upgrade(p: Project) {
     ? p.items
     : [...p.items].sort((a, b) => a.id.localeCompare(b.id))
   for (const i of ordered) {
-    if (i.folder === undefined || (i.folder && !p.folders.some((f) => f.id === i.folder))) {
+    if (i.folder === undefined) {
       i.folder = p.diagrams.find((v) => v.parent && v.places.some((n) => n.id === i.id))?.parent || ''
     }
     if (!i.code) i.code = nextCode(p, schemaOf(p, i).prefix)
     if (used.has(i.code)) i.code += '-' + i.id
     used.add(i.code)
   }
+  normalizeTree(p)
   return p
 }
 // randomUUID is not exposed on plain HTTP when joining over Wi-Fi.
@@ -416,14 +420,8 @@ export function importProject(raw: string) {
   for (const f of [...p.folders, ...p.diagrams]) {
     unique(f.id)
     strings(f.name, f.parent)
-    let parent = f.parent
-    const chain = new Set<string>()
-    while (parent) {
-      if (chain.has(parent)) throw Error()
-      chain.add(parent)
-      parent = p.folders.find((a) => a.id === parent)!.parent
-    }
   }
+  normalizeTree(p, true)
   for (const d of p.diagrams) {
     const placed = new Set<string>()
     const shown = new Set<string>()

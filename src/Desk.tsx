@@ -271,6 +271,9 @@ export function Desk(props: Props) {
               edge ? 280 : undefined,
             )
     }
+    const anchor = beside && api.getPanel(beside)
+    if (anchor && anchor !== panel && anchor.group === panel.group)
+      panel.api.moveTo({ group: anchor.group, position: 'right' })
     panel.api.setActive()
     if (panel.api.location.type === 'popout') panel.api.getWindow().focus()
     indicate(panel)

@@ -29,6 +29,11 @@ El servidor debe estar encendido. Este modo está pensado para una red de confia
 
 ## Paquetes y caja de herramientas
 
+- **Doble clic** en un elemento del lienzo o el explorador para cambiar su nombre. **Enter** guarda y **Esc** cancela. El cambio se refleja en todas las vistas del mismo elemento.
+- Con clic derecho en un elemento, elegí **Nuevo diagrama interno**, **Nuevo elemento hijo** o **Nuevo paquete**. Los elementos creados en un diagrama interno pertenecen al elemento que lo contiene. El menú de cada diagrama permite anidar otros diagramas. Arrastrá entradas del árbol sobre otro contenedor para moverlas o sobre **Proyecto** para llevarlas a la raíz.
+- **↳** abre el diagrama interno principal; **⊞** muestra una vista previa en esa representación y **⊟** la contrae. Para editarlo en paralelo, usá **Abrir al lado**. Elegí el diagrama principal en **Propiedades → Diagrama interno**. Vincular uno existente conserva su ubicación original.
+- Usá la ruta superior, las flechas de navegación o **Alt + ↑** para volver al diagrama superior. Para eliminar un contenedor, primero mové o eliminá sus hijos.
+
 - En el explorador, usá **… → Nuevo diagrama** en un paquete y elegí el tipo. Para cambiarlo después, hacé clic en un espacio vacío del lienzo y usá **Propiedades → Tipo de diagrama**. Los proyectos anteriores usan **Libre**.
 - Los elementos del lienzo aparecen debajo del paquete de su diagrama. **… → Nuevo elemento** permite crearlos sin dibujarlos. Arrastrar a otro paquete los mueve; arrastrar a otro lienzo crea una referencia al mismo elemento. Si un elemento antiguo no tenía paquete asignado, se usa el del primer diagrama que lo contiene.
 - Abrí **Herramientas** en la barra superior. El modo automático sigue el diagrama activo. Podés cambiar de caja manualmente, buscar en todo el catálogo, marcar favoritos con la estrella y fijar hasta seis herramientas en la barra inferior con la chincheta.
