@@ -94,8 +94,8 @@ test('impacto dirigido y acotado con ciclos y reglas semánticas', () => {
   const p = demo()
   const [a, b, c] = p.items
   const rule = { id: 'valida', name: 'Valida', from: 'start', to: 'task' }
-  assert.ok(allowed(rule, a, b))
-  assert.ok(!allowed(rule, b, a))
+  assert.ok(allowed(rule, a, b, p))
+  assert.ok(!allowed(rule, b, a, p))
   relate(p, a.id, b.id, 'rule1')
   relate(p, b.id, c.id, 'rule1')
   relate(p, c.id, a.id, 'rule1')

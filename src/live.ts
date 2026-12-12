@@ -64,6 +64,7 @@ function read(root: Row): Project {
     return {
       id: row.get('id') as string,
       name: row.get('name') as string,
+      palette: row.get('palette') as string | undefined,
       parent: folderIds.has(parent) ? parent : '',
       places,
       links,
@@ -98,11 +99,20 @@ function read(root: Row): Project {
   for (const item of items) if (item.template && !types.has(item.template)) delete item.template
   for (const relation of project.relations) if (!rules.has(relation.type)) relation.type = 'rule0'
   for (const view of project.diagrams) view.links = view.links.filter((l) => valid.has(l.id))
+  if (!root.get('toolkit')) {
+    const migrated = upgrade(structuredClone(project))
+    root.doc!.transact(() => {
+      write(root, project, migrated)
+      root.set('toolkit', 1)
+    })
+    return migrated
+  }
   return upgrade(project)
 }
 export async function createRoom(project: Project) {
   const doc = new Y.Doc()
   write(doc.getMap('project'), undefined, project)
+  doc.getMap('project').set('toolkit', 1)
   const body = Y.encodeStateAsUpdate(doc)
   doc.destroy()
   const result = await fetch('/api/rooms', { method: 'POST', body: new Blob([body.slice()]) })

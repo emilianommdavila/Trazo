@@ -20,7 +20,6 @@ import {
   Trash2,
   ArrowRight,
   ArrowLeft,
-  Box,
   Upload,
   FilePlus2,
   Copy,
@@ -36,20 +35,20 @@ import {
   empty,
   importProject,
   uid,
-  size,
   colors,
-  shapes,
   type Workspace,
   type Project,
   type Item,
-  type Kind,
 } from './model'
 import { MinusCircle as MinusIcon } from 'lucide-react'
 import './style.css'
 import { LiveProject, People, StartSharing, recent } from './Collaboration'
 import type { Room } from './live'
-import { nextCode, schemaOf, typeOf } from './model'
-import { erase, showLinks } from './graph'
+import { schemaOf, createItem } from './model'
+import { allowed, erase } from './graph'
+import { Toolbox, Wizard, PaletteOptions, useKit, paletteKey, icon } from './Toolbox'
+import { insert, pattern, type ConnectionSpec } from './modeling'
+import { appearance } from './catalog'
 import { Panel, Properties, type Section } from './Panel'
 import { Desk, canvasId, type Controller } from './Desk'
 import { History, Discussion } from './History'
@@ -58,15 +57,20 @@ import './panel.css'
 import { record } from './History'
 
 function SymbolIcon({ item }: { item: Item }) {
-  const Icon = shapes[item.kind][1]
+  const Icon = icon(item)
   return <Icon color={colors[item.color][0]} fill={colors[item.color][1]} size={16} />
 }
-type Dialog = { title: string; value?: string; body?: ReactNode; apply?: (value: string) => void }
+type Dialog = {
+  title: string
+  value?: string
+  body?: ReactNode
+  apply?: (value: string, form: FormData) => void
+}
 function Modal({ dialog, close }: { dialog: Dialog; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     ref.current?.showModal()
-    ref.current?.querySelector('input')?.select()
+    ref.current?.querySelector<HTMLInputElement>('input[name=name]')?.select()
   }, [])
   return (
     <dialog ref={ref} onCancel={close}>
@@ -76,7 +80,7 @@ function Modal({ dialog, close }: { dialog: Dialog; close: () => void }) {
           const value = String(new FormData(e.currentTarget).get('name') ?? '').trim()
           if (dialog.value !== undefined && !value) return
           close()
-          dialog.apply?.(value)
+          dialog.apply?.(value, new FormData(e.currentTarget))
         }}
       >
         <h2>{dialog.title}</h2>
@@ -109,6 +113,14 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     desk.current?.show(section)
   }
   const d = p.diagrams.find((x) => x.id === active) || p.diagrams[0]
+  const kit = useKit(storage)
+  function chooseTool(id: string) {
+    setTool(id)
+    if (id !== 'move' && id !== 'hand') {
+      kit.remember(id)
+      if (!document.querySelector('article .canvas')) desk.current?.show('Modelo')
+    }
+  }
   const [selection, select] = useState<Selection>(
     room ? none : { nodes: d.places.slice(2, 3).map((n) => n.id) },
   )
@@ -117,6 +129,10 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const edge = p.relations.find((e) => e.id === selection.edge)
   const [query, setQuery] = useState('')
   const [collapsed, collapse] = useState<string[]>([])
+  const explorer = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (item) explorer.current?.querySelector('.element.highlight')?.scrollIntoView({ block: 'nearest' })
+  }, [item?.id])
   const [menu, setMenu] = useState('')
   const [dialog, ask] = useState<Dialog>()
   const [status, setStatus] = useState('Guardando…')
@@ -175,12 +191,6 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
       edit((project) => {
         const view = project.diagrams.find((a) => a.id === diagram.id)!
         fn(view)
-        if (view.links.length > diagram.links.length) {
-          for (const link of view.links.slice(diagram.links.length)) {
-            const { id, source, target, label } = link
-            project.relations.push({ id, source, target, label, type: 'rule0' })
-          }
-        }
       }, key)
   const change = changeFor(d)
   function history(back: boolean) {
@@ -223,11 +233,15 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   function addDiagram(parent = '', beside?: string) {
     ask({
       title: 'Nuevo diagrama',
+      body: <Wizard recent={kit.prefs.diagrams} />,
       value: `Diagrama ${p.diagrams.length + 1}`,
-      apply: (name) => {
+      apply: (name: string, form: FormData) => {
+        const palette = String(form.get('palette'))
+        kit.remember(palette, 'diagrams')
         const id = uid()
-        edit((a) => a.diagrams.push({ id, parent, name, places: [], links: [] }))
+        edit((a) => a.diagrams.push({ id, parent, name, palette, places: [], links: [] }))
         open(id, undefined, beside)
+        setTool('move')
         collapse(collapsed.filter((c) => c !== parent))
         setQuery('')
       },
@@ -235,12 +249,48 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   }
   function addFolder(parent = '') {
     ask({
-      title: 'Nueva carpeta',
-      value: 'Nueva carpeta',
+      title: 'Nuevo paquete',
+      value: 'Nuevo paquete',
       apply: (name) => {
         edit((a) => a.folders.push({ id: uid(), parent, name }))
         collapse(collapsed.filter((c) => c !== parent))
         setQuery('')
+      },
+    })
+  }
+  function addInPackage(parent: string) {
+    ask({
+      title: 'Nuevo elemento',
+      value: 'Nuevo elemento',
+      body: (
+        <label>
+          Tipo de elemento
+          <select name="template" defaultValue="entity">
+            {p.schemas
+              .filter((s) => s.id !== 'image')
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      ),
+      apply: (name: string, form: FormData) => {
+        const id = uid()
+        edit((a) => {
+          createItem(
+            a,
+            a.schemas.find((s) => s.id === form.get('template'))!,
+            parent,
+            name,
+            id,
+          )
+        })
+        collapse(collapsed.filter((c) => c !== parent))
+        setQuery('')
+        select({ nodes: [id] })
+        desk.current?.show('Propiedades')
       },
     })
   }
@@ -254,35 +304,40 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         }),
     })
   }
-  function add(view: Diagram, kind: Kind, point: { x: number; y: number }, existing?: string) {
+  function add(
+    view: Diagram,
+    kind: string,
+    point: { x: number; y: number },
+    existing?: string,
+    connection?: ConnectionSpec,
+    image?: string,
+  ) {
     if (view.id !== d.id) desk.current?.show(canvasId(view.id))
     setActive(view.id)
-    const id = existing || uid()
-    if (!view.places.some((n) => n.id === id)) {
-      const [w, h] = size(kind)
+    let result: Selection = none
+    try {
       edit((a) => {
-        if (!existing)
-          a.items.push({
-            id,
-            name: shapes[kind][0],
-            code: nextCode(a, a.schemas.find((s) => s.id === kind)!.prefix),
-            folder: view.parent,
-            kind,
-            description: '',
-            color:
-              kind === 'start' || kind === 'end' ? 2 : kind === 'decision' || kind === 'note' ? 3 : 0,
-          })
-        a.diagrams
-          .find((o) => o.id === view.id)!
-          .places.push({ id, x: point.x - w / 2, y: point.y - h / 2 })
-        if (existing)
-          showLinks(
-            a,
-            a.diagrams.find((v) => v.id === view.id)!,
-          )
+        const target = a.diagrams.find((v) => v.id === view.id)!
+        result = kind.startsWith('pattern:')
+          ? pattern(a, target, kind.slice(8), point)
+          : insert(a, target, kind, point, existing, connection, image)
       })
+    } catch (e) {
+      alert((e as Error).message)
+      return
     }
-    select({ nodes: [id] })
+    if (!existing) {
+      kit.remember(kind)
+      const parents = new Set<string>()
+      let parent = view.parent
+      while (parent && !parents.has(parent)) {
+        parents.add(parent)
+        parent = p.folders.find((f) => f.id === parent)?.parent || ''
+      }
+      collapse(collapsed.filter((id) => !parents.has(id)))
+      setQuery('')
+    }
+    select(result)
   }
   function remove(global = false) {
     const ids = selection.nodes
@@ -370,9 +425,13 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                   <FilePlus2 />
                   Nuevo diagrama
                 </button>
+                <button onClick={() => addInPackage(o.id)}>
+                  <Plus />
+                  Nuevo elemento
+                </button>
                 <button onClick={() => addFolder(o.id)}>
                   <FolderPlus />
-                  Nueva carpeta
+                  Nuevo paquete
                 </button>
               </>
             )}
@@ -382,7 +441,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
             </button>
             <button
               disabled={blocked}
-              title={blocked ? 'Conservá un diagrama y vaciá las carpetas antes de borrarlas' : ''}
+              title={blocked ? 'Conservá un diagrama y vaciá los paquetes antes de borrarlos' : ''}
               onClick={() =>
                 ask({
                   title: `¿Eliminar ${o.name}?`,
@@ -418,6 +477,14 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                   style={{ paddingLeft: 6 + level * 15 }}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
+                    const item = e.dataTransfer.getData('item')
+                    if (p.items.some((i) => i.id === item)) {
+                      edit((a) => {
+                        a.items.find((i) => i.id === item)!.folder = o.id
+                      })
+                      collapse(collapsed.filter((c) => c !== o.id))
+                      return
+                    }
                     const id = e.dataTransfer.getData('diagram')
                     if (!p.diagrams.some((a) => a.id === id)) return
                     edit((a) => {
@@ -457,6 +524,33 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
               {actions(o, false)}
             </div>
           ))}
+        {p.items
+          .filter((i) => (i.folder || '') === parent && match(i))
+          .map((i) => (
+            <div
+              key={i.id}
+              className={'row element ' + (item === i ? 'highlight' : '')}
+              style={{ paddingLeft: 26 + level * 15 }}
+            >
+              <button
+                title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
+                onDoubleClick={() => rename(i.id, i.name)}
+                onClick={() => {
+                  select({ nodes: [i.id] })
+                  if (!d.places.some((n) => n.id === i.id)) desk.current?.show('Propiedades')
+                  else {
+                    open(d.id, i.id)
+                    center({ view: d.id, id: i.id })
+                  }
+                }}
+              >
+                <SymbolIcon item={i} />
+                <span>{i.name || 'Sin nombre'}</span>
+              </button>
+            </div>
+          ))}
       </>
     )
   }
@@ -470,10 +564,14 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         const rel = relationById.get(l.id)!
         return {
           ...l,
-          label:
+          semantic: rel.type,
+          label: [
+            appearance(rel.type).caption,
             rel.label ||
-            (rel.type !== 'rule0' ? p.rules.find((r) => r.id === rel.type)?.name : '') ||
-            '',
+              (!/^rule\d+$/.test(rel.type) ? p.rules.find((r) => r.id === rel.type)?.name : ''),
+          ]
+            .filter(Boolean)
+            .join(' '),
         }
       }),
     }
@@ -664,14 +762,19 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                     viewportKey={storage + ':' + panel}
                     focus={focus}
                     tool={tool}
-                    setTool={setTool}
+                    setTool={chooseTool}
+                    project={p}
+                    bar={kit.prefs.bar}
+                    toolbox={() => desk.current?.show('Herramientas')}
                     selection={view === d ? selection : none}
                     select={(s) => {
                       setActive(view.id)
                       select(s)
                     }}
                     change={changeFor(view)}
-                    add={(kind, point, id) => add(view, kind, point, id)}
+                    add={(kind, point, id, connection, image) =>
+                      add(view, kind, point, id, connection, image)
+                    }
                   />
                 </article>
               </ReactFlowProvider>
@@ -698,21 +801,15 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
             )
           if (panel === 'Herramientas')
             return (
-              <div className="auxiliary palette">
-                <p>Arrastrá una forma a un diagrama o seleccionala y hacé clic en el lienzo.</p>
-                {Object.entries(shapes).map(([kind, [name, Icon]]) => (
-                  <button
-                    className={kind === tool ? 'purple' : ''}
-                    key={kind}
-                    draggable
-                    onDragStart={(e) => e.dataTransfer.setData('shape', kind)}
-                    onClick={() => setTool(tool === kind ? 'move' : (kind as Kind))}
-                  >
-                    <Icon />
-                    {name}
-                  </button>
-                ))}
-              </div>
+              <Toolbox
+                p={p}
+                d={d}
+                kit={kit}
+                tool={tool}
+                choose={chooseTool}
+                edit={edit}
+                settings={() => setSection('Plantillas')}
+              />
             )
           if (panel !== 'Explorador' && panel !== 'Propiedades')
             return (
@@ -734,14 +831,14 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
             )
           if (panel === 'Explorador')
             return (
-              <aside className="explorer">
+              <aside className="explorer" ref={explorer}>
                 <div className="heading">
                   Proyecto
                   <div className="spacer" />
-                  <button title="Nueva carpeta" onClick={() => addFolder()}>
+                  <button title="Nuevo paquete" onClick={() => addFolder()}>
                     <FolderPlus />
                   </button>
-                  <button title="Nuevo diagrama" onClick={() => addDiagram()}>
+                  <button title="Nuevo diagrama" onClick={() => addDiagram(d.parent)}>
                     <Plus />
                   </button>
                 </div>
@@ -754,36 +851,6 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                   />
                 </label>
                 <section>{tree('')}</section>
-                <hr />
-                <div className="row folder">
-                  <button onClick={() => toggle('items')}>
-                    {collapsed.includes('items') ? <ChevronRight /> : <ChevronDown />}
-                    <Box />
-                    Elementos <small>{p.items.length}</small>
-                  </button>
-                </div>
-                {(!collapsed.includes('items') || needle) &&
-                  p.items.filter(match).map((i) => (
-                    <div key={i.id} className={'row element ' + (item === i ? 'highlight' : '')}>
-                      <button
-                        title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
-                        draggable
-                        onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
-                        onClick={() => {
-                          select({ nodes: [i.id] })
-                          const n = d.places.find((n) => n.id === i.id)
-                          if (!n) desk.current?.show('Propiedades')
-                          else {
-                            open(d.id, i.id)
-                            center({ view: d.id, id: i.id })
-                          }
-                        }}
-                      >
-                        <SymbolIcon item={i} />
-                        <span>{i.name || 'Sin nombre'}</span>
-                      </button>
-                    </div>
-                  ))}
                 <div className="spacer" />
                 <button
                   className="help"
@@ -954,8 +1021,13 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                       {p.rules
                         .filter(
                           (r) =>
-                            (!r.from || r.from === typeOf(p.items.find((i) => i.id === edge.source)!)) &&
-                            (!r.to || r.to === typeOf(p.items.find((i) => i.id === edge.target)!)),
+                            r.id === edge.type ||
+                            allowed(
+                              r,
+                              p.items.find((i) => i.id === edge.source)!,
+                              p.items.find((i) => i.id === edge.target)!,
+                              p,
+                            ),
                         )
                         .map((r) => (
                           <option key={r.id} value={r.id}>
@@ -995,6 +1067,19 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                     <Workflow />
                     Diagrama
                   </div>
+                  <label>
+                    Tipo de diagrama
+                    <select
+                      value={paletteKey(d)}
+                      onChange={(e) =>
+                        change((v) => {
+                          v.palette = e.target.value
+                        })
+                      }
+                    >
+                      <PaletteOptions />
+                    </select>
+                  </label>
                   <label>
                     Nombre
                     <input

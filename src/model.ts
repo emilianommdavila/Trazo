@@ -1,4 +1,5 @@
 import { get, getMany, setMany, delMany } from 'idb-keyval'
+import { extraSchemas, extraRules } from './catalog'
 import {
   Circle,
   RectangleHorizontal,
@@ -37,6 +38,9 @@ export type Item = {
   color: number
   description: string
   icon?: string
+  width?: number
+  height?: number
+  image?: string
   code?: string
   template?: string
   folder?: string
@@ -57,9 +61,25 @@ export type Link = {
   label: string
 }
 export type Folder = { id: string; name: string; parent: string }
-export type Diagram = Folder & { places: Place[]; links: Link[] }
+export type Diagram = Folder & { places: Place[]; links: Link[]; palette?: string }
 export type Relation = Pick<Link, 'id' | 'source' | 'target' | 'label'> & { type: string }
-export type Schema = { id: string; name: string; prefix: string; kind: Kind; color: number }
+export type Schema = {
+  id: string
+  name: string
+  prefix: string
+  kind: Kind
+  color: number
+  category?: string
+  palettes?: string
+  order?: number
+  icon?: string
+  width?: number
+  height?: number
+  description?: string
+  blocked?: string
+  status?: string
+  priority?: string
+}
 export type Field = {
   id: string
   schema: string
@@ -113,7 +133,7 @@ export function defaults() {
         } as Record<string, string>
       )[id],
       kind: id as Kind,
-      color: 0,
+      color: ['start', 'end'].includes(id) ? 2 : ['decision', 'note'].includes(id) ? 3 : 0,
     })),
     { id: 'requirement', name: 'Requerimiento funcional', prefix: 'RF', kind: 'task', color: 1 },
     { id: 'quality', name: 'Requerimiento no funcional', prefix: 'RNF', kind: 'task', color: 1 },
@@ -121,6 +141,7 @@ export function defaults() {
     { id: 'test', name: 'Caso de prueba', prefix: 'CP', kind: 'task', color: 2 },
     { id: 'story', name: 'Historia de usuario', prefix: 'HU', kind: 'note', color: 0 },
     { id: 'component', name: 'Componente', prefix: 'CMP', kind: 'entity', color: 1 },
+    ...extraSchemas.map((s) => ({ ...s })),
   ]
   const fields: Field[] = []
   for (const [schema, names] of Object.entries({
@@ -161,6 +182,7 @@ export function defaults() {
     'Composición',
     'Agregación',
   ].map((name, i) => ({ id: `rule${i}`, name, from: '', to: '' }))
+  rules.push(...extraRules.map((r) => ({ ...r })))
   const reports: FormDoc[] = [
     {
       id: 'spec',
@@ -189,11 +211,18 @@ export function upgrade(p: Project) {
       for (const { id, source, target, label } of d.links)
         p.relations.push({ id, source, target, label, type: 'rule0' })
   }
+  const types = new Set(p.schemas.map((s) => s.id)),
+    rules = new Set(p.rules.map((r) => r.id))
+  for (const s of extraSchemas) if (!types.has(s.id)) p.schemas.push({ ...s })
+  for (const r of extraRules) if (!rules.has(r.id)) p.rules.push({ ...r })
   const used = new Set<string>()
   const ordered = p.items.every((i) => !i.code)
     ? p.items
     : [...p.items].sort((a, b) => a.id.localeCompare(b.id))
   for (const i of ordered) {
+    if (i.folder === undefined || (i.folder && !p.folders.some((f) => f.id === i.folder))) {
+      i.folder = p.diagrams.find((v) => v.parent && v.places.some((n) => n.id === i.id))?.parent || ''
+    }
     if (!i.code) i.code = nextCode(p, schemaOf(p, i).prefix)
     if (used.has(i.code)) i.code += '-' + i.id
     used.add(i.code)
@@ -219,6 +248,29 @@ export function size(kind: Kind) {
     default:
       return [196, 56]
   }
+}
+export function dimensions(s: Pick<Item, 'kind' | 'width' | 'height'>) {
+  const [w, h] = size(s.kind)
+  return [s.width || w, s.height || h]
+}
+export function createItem(p: Project, s: Schema, folder: string, name = s.name, id = uid()) {
+  const item: Item = {
+    id,
+    template: s.id,
+    kind: s.kind,
+    name,
+    folder,
+    code: nextCode(p, s.prefix),
+    color: s.color,
+    description: s.description || '',
+  }
+  if (s.icon) item.icon = s.icon
+  if (s.width) item.width = s.width
+  if (s.height) item.height = s.height
+  if (s.status) item.status = s.status
+  if (s.priority) item.priority = s.priority
+  p.items.push(item)
+  return item
 }
 export function empty(name: string): Project {
   const folder = { id: uid(), name: 'Diagramas', parent: '' }
@@ -352,6 +404,13 @@ export function importProject(raw: string) {
   for (const i of p.items) {
     unique(i.id)
     strings(i.name, i.description)
+    if (
+      i.image !== undefined &&
+      (typeof i.image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(i.image))
+    )
+      throw Error()
+    for (const n of [i.width, i.height])
+      if (n !== undefined && (!Number.isFinite(n) || n < 1 || n > 1500)) throw Error()
     if (!Object.hasOwn(shapes, i.kind) || !Number.isInteger(i.color) || !colors[i.color]) throw Error()
   }
   for (const f of [...p.folders, ...p.diagrams]) {
@@ -400,7 +459,12 @@ export function importProject(raw: string) {
   }
   for (const s of p.schemas) {
     strings(s.name, s.prefix)
-    if (!Object.hasOwn(shapes, s.kind) || !colors[s.color]) throw Error()
+    for (const value of [s.category, s.palettes, s.icon, s.blocked, s.description, s.status, s.priority])
+      if (value !== undefined) strings(value)
+    for (const n of [s.width, s.height])
+      if (n !== undefined && (!Number.isFinite(n) || n < 1 || n > 1500)) throw Error()
+    if (s.order !== undefined && !Number.isFinite(s.order)) throw Error()
+    if (!Object.hasOwn(shapes, s.kind) || !Number.isInteger(s.color) || !colors[s.color]) throw Error()
   }
   for (const kind of Object.keys(shapes)) if (!p.schemas.some((s) => s.id === kind)) throw Error()
   if (

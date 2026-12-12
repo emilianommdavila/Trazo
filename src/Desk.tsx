@@ -310,6 +310,8 @@ export function Desk(props: Props) {
       if (innerWidth >= 740)
         add(api, 'Explorador', 'left', first, Math.min(264, Math.round(innerWidth * 0.185)))
       if (wide) add(api, 'Propiedades', 'right', first, Math.min(315, Math.round(innerWidth * 0.21)))
+      if (name === 'Modelado' && wide && innerHeight >= 690)
+        add(api, 'Herramientas', 'below', 'Explorador', Math.round(innerHeight * 0.43))
       if (name === 'Trazabilidad') {
         add(api, 'Trazabilidad', 'below', first, Math.round(innerHeight * 0.37))
         add(api, 'Matriz', 'within', 'Trazabilidad')
@@ -408,6 +410,16 @@ export function Desk(props: Props) {
           <LayoutDashboard />
           Ventanas
           <ChevronDown />
+        </button>
+        <button
+          className="kit-shortcut"
+          title="Caja de herramientas"
+          onClick={() => {
+            setMenu(false)
+            show('Herramientas')
+          }}
+        >
+          Herramientas
         </button>
         <div className="sections">
           {sections.map((s) => (

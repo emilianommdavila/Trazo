@@ -27,6 +27,16 @@ El servidor debe estar encendido. Este modo está pensado para una red de confia
 4. Creá otro diagrama con `+` y arrastrá un elemento desde el explorador para reutilizarlo. También podés arrastrar un diagrama a una carpeta. En `…` sobre una carpeta podés crear subcarpetas y diagramas.
 5. **Supr** quita la representación y sus conexiones del diagrama actual. **Eliminar del proyecto** elimina el elemento de todos los diagramas. Ctrl+Z y Ctrl+Y deshacen y rehacen durante la sesión del proyecto.
 
+## Paquetes y caja de herramientas
+
+- En el explorador, usá **… → Nuevo diagrama** en un paquete y elegí el tipo. Para cambiarlo después, hacé clic en un espacio vacío del lienzo y usá **Propiedades → Tipo de diagrama**. Los proyectos anteriores usan **Libre**.
+- Los elementos del lienzo aparecen debajo del paquete de su diagrama. **… → Nuevo elemento** permite crearlos sin dibujarlos. Arrastrar a otro paquete los mueve; arrastrar a otro lienzo crea una referencia al mismo elemento. Si un elemento antiguo no tenía paquete asignado, se usa el del primer diagrama que lo contiene.
+- Abrí **Herramientas** en la barra superior. El modo automático sigue el diagrama activo. Podés cambiar de caja manualmente, buscar en todo el catálogo, marcar favoritos con la estrella y fijar hasta seis herramientas en la barra inferior con la chincheta.
+- Hay 15 cajas: Libre, siete de UML, BPMN, Requerimientos, Análisis funcional, Testing, Base de datos, ArchiMate y Personalizada. Son paletas de modelado gráfico sobre el motor común de Trazo; no validan la totalidad de las normas UML, BPMN o ArchiMate.
+- Arrastrá una forma o elegila y hacé clic en el lienzo. Para relacionar, elegí la relación y hacé clic en el origen y después en el destino. La flecha **↗** de un elemento seleccionado crea y vincula otro elemento o reutiliza uno existente. **Esc** cancela. **Patrones** inserta un CRUD, un flujo con decisión o un requerimiento con prueba.
+- **Plantillas → Personalizar herramienta** configura categoría, orden, icono, tamaño, valores iniciales, cajas y relaciones permitidas. Los valores iniciales afectan a los elementos nuevos. Las plantillas son del proyecto; favoritos, recientes y accesos rápidos son locales.
+- Los botones de exportación e importación de Herramientas intercambian un JSON con preferencias, tipos, campos y relaciones permitidas. Al importar se actualizan las definiciones con el mismo identificador, previa confirmación.
+
 ## Ventanas y perspectivas
 
 - Arrastrá una pestaña al borde de otro panel para dividirlo o al centro para agruparlo. La zona violeta anticipa dónde se acoplará. Arrastrá la separación para ajustar el tamaño.

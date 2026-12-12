@@ -56,8 +56,8 @@ export function readItems(p: Project, rows: string[][], fallback: string) {
     if (!schema) throw error(`tipo desconocido: ${kind}. Crealo primero en Plantillas.`)
     const code = read('Código') || nextCode(draft, schema.prefix)
     if (used.has(code)) throw error(`el código ${code} ya existe.`)
-    const status = read('Estado') || statuses[0],
-      priority = read('Prioridad') || 'Media'
+    const status = read('Estado') || schema.status || statuses[0],
+      priority = read('Prioridad') || schema.priority || 'Media'
     if (!priorities.includes(priority) || !statuses.includes(status))
       throw error('estado o prioridad incorrectos.')
     const item: Item = {
@@ -70,7 +70,10 @@ export function readItems(p: Project, rows: string[][], fallback: string) {
       status,
       priority,
       owner: read('Responsable'),
-      description: read('Descripción'),
+      description: read('Descripción') || schema.description || '',
+      width: schema.width,
+      height: schema.height,
+      icon: schema.icon,
     }
     for (const f of p.fields)
       if (f.schema === schema.id && read(f.name)) item[`field_${f.id}`] = read(f.name)
@@ -80,7 +83,17 @@ export function readItems(p: Project, rows: string[][], fallback: string) {
   }
   return result
 }
-export function ImportRows({ p, edit, schema }: { p: Project; edit: Edit; schema: string }) {
+export function ImportRows({
+  p,
+  edit,
+  schema,
+  folder,
+}: {
+  p: Project
+  edit: Edit
+  schema: string
+  folder: string
+}) {
   const input = useRef<HTMLInputElement>(null)
   const [notice, set] = useState('')
   const [rows, preview] = useState<string[][]>()
@@ -124,7 +137,7 @@ export function ImportRows({ p, edit, schema }: { p: Project; edit: Edit; schema
               onClick={() => {
                 try {
                   const items = readItems(p, rows, schema)
-                  edit((a) => a.items.push(...items))
+                  edit((a) => a.items.push(...items.map((i) => ({ ...i, folder }))))
                   set(`${items.length} importados`)
                 } catch (error) {
                   set((error as Error).message)
@@ -175,6 +188,7 @@ export function Scenario({
             const view: Diagram = {
               id,
               name: `Escenario · ${i.code}`,
+              palette: 'activity',
               parent: i.folder || '',
               links: [],
               places: [],

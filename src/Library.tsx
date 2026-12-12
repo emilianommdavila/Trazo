@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { get, set } from 'idb-keyval'
 import { Plus, BookOpen } from 'lucide-react'
-import { type Project, uid, nextCode, typeOf, schemaOf, empty } from './model'
+import { type Project, uid, nextCode, typeOf, schemaOf, empty, upgrade } from './model'
 import type { Props } from './Panel'
 import { label } from './graph'
 
@@ -37,12 +37,13 @@ function functional() {
     id: uid(),
     parent: project.folders[n].id,
     name: suite[n],
+    palette: n === 4 ? 'usecase' : n === 5 ? 'class' : 'activity',
     places: [],
     links: [],
   }))
   return project
 }
-export function Library({ project: p, go, edit, insert }: Props) {
+export function Library({ project: p, go, edit, insert, diagram }: Props) {
   const [list, change] = useState<Edition[]>([])
   const [selection, select] = useState<string[]>([])
   const [only, filter] = useState('')
@@ -79,7 +80,7 @@ export function Library({ project: p, go, edit, insert }: Props) {
   }
   function newFrom(project: Project) {
     const name = prompt('Nombre del proyecto')?.trim()
-    if (name && insert) insert({ ...structuredClone(project), id: uid(), name })
+    if (name && insert) insert(upgrade({ ...structuredClone(project), id: uid(), name }))
   }
   function apply(source: Project) {
     const overlap = source.items.filter((i) => p.items.some((other) => other.id === i.id))
@@ -95,7 +96,11 @@ export function Library({ project: p, go, edit, insert }: Props) {
       for (const r of source.rules) if (!a.rules.some((t) => t.id === r.id)) a.rules.push(r)
       for (const i of source.items) {
         const existing = a.items.find((t) => t.id === i.id)
-        const updated = { ...i, folder: existing?.folder || '', detail: existing?.detail || '' }
+        const updated = {
+          ...i,
+          folder: existing?.folder ?? diagram.parent,
+          detail: existing?.detail || '',
+        }
         if (existing) Object.assign(existing, updated, { code: existing.code })
         else {
           if (a.items.some((t) => t.code === i.code))

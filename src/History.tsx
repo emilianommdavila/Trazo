@@ -53,7 +53,7 @@ export function record(before: Project, after: Project, author: string, group: s
         const text = (id: string) =>
           after.items.find((i) => i.id === id)?.code || before.items.find((i) => i.id === id)?.code
         name += `${text(row.source)} → ${text(row.target)}`
-      } else name += 'kind' in row && 'description' in row ? label(row) : row.name
+      } else name += 'code' in row ? label(row) : row.name
       if (!a || !b) lines.push(`${name} · ${a ? 'Eliminación' : 'Creación'}`)
       else
         for (const field of new Set([...Object.keys(a), ...Object.keys(b)])) {

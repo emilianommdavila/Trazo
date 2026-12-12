@@ -2,7 +2,7 @@ import { useState, useRef } from 'react'
 import { FileDown, Plus, Printer, Save } from 'lucide-react'
 import {
   colors,
-  size,
+  dimensions,
   uid,
   type Project,
   type Item,
@@ -15,6 +15,8 @@ import {
 import type { Props } from './Panel'
 import { History } from './History'
 import { issues, label } from './graph'
+import { appearance } from './catalog'
+import { Tips, routes } from './Notation'
 
 function save(name: string, blob: Blob) {
   const link = document.createElement('a')
@@ -64,13 +66,14 @@ function Drawing({ p, d }: { p: Project; d: Diagram }) {
   if (!d.places.length) return null
   const boxes = d.places.map((n) => {
     const item = p.items.find((i) => i.id === n.id)!
-    const [w, h] = size(item.kind)
+    const [w, h] = dimensions(item)
     return { ...n, item, w, h, cx: n.x + w / 2, cy: n.y + h / 2 }
   })
-  const left = Math.min(...boxes.map((b) => b.x)) - 20,
-    top = Math.min(...boxes.map((b) => b.y)) - 20
-  const w = Math.max(...boxes.map((b) => b.x + b.w)) + 20 - left,
-    h = Math.max(...boxes.map((b) => b.y + b.h)) + 20 - top
+  const left = Math.min(...boxes.map((b) => b.x)) - 65,
+    top = Math.min(...boxes.map((b) => b.y)) - 65
+  const w = Math.max(...boxes.map((b) => b.x + b.w)) + 65 - left,
+    h = Math.max(...boxes.map((b) => b.y + b.h)) + 65 - top
+  const prefix = 'report-' + d.id + '-'
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -81,20 +84,8 @@ function Drawing({ p, d }: { p: Project; d: Diagram }) {
       fontSize={13}
       textAnchor="middle"
     >
-      <defs>
-        <marker
-          id="arrow"
-          viewBox="0 0 10 10"
-          refX="10"
-          refY="5"
-          markerWidth="6"
-          markerHeight="6"
-          orient="auto"
-        >
-          <path d="M0 0L10 5L0 10Z" fill="#586379" />
-        </marker>
-      </defs>
-      {d.links.map((l) => {
+      <Tips prefix={prefix} />
+      {routes(d.links, d.places).map((l) => {
         function point(id: string, side: string) {
           const b = boxes.find((x) => x.id === id)!
           return [
@@ -105,20 +96,29 @@ function Drawing({ p, d }: { p: Project; d: Diagram }) {
         const [x, y] = point(l.source, l.sourceHandle),
           [tx, ty] = point(l.target, l.targetHandle)
         const relation = p.relations.find((r) => r.id === l.id)!
+        const style = appearance(relation.type)
+        const side = l.sourceHandle === l.targetHandle ? l.sourceHandle : ''
+        const mx =
+          side === 'l' ? Math.min(x, tx) - 38 : side === 'r' ? Math.max(x, tx) + 38 : (x + tx) / 2
+        const my =
+          side === 't' ? Math.min(y, ty) - 38 : side === 'b' ? Math.max(y, ty) + 38 : (y + ty) / 2
         return (
           <g key={l.id}>
-            <line
-              x1={x}
-              y1={y}
-              x2={tx}
-              y2={ty}
+            <path
+              fill="none"
+              d={`M${x},${y} ${!side ? '' : side === 'l' || side === 'r' ? `H${mx}V${ty}` : `V${my}H${tx}`} L${tx},${ty}`}
               strokeWidth={2}
               stroke="#586379"
-              markerEnd="url(#arrow)"
+              strokeDasharray={style.dash ? '7 5' : undefined}
+              markerStart={style.start ? `url(#${prefix}${style.start})` : undefined}
+              markerEnd={style.end ? `url(#${prefix}${style.end})` : undefined}
             />
-            <text x={(x + tx) / 2 + 10} y={(y + ty) / 2 - 5}>
+            <text x={mx + 10} y={my - 5}>
+              {style.caption}{' '}
               {relation.label ||
-                (relation.type !== 'rule0' ? p.rules.find((r) => r.id === relation.type)?.name : '')}
+                (!style.caption && relation.type !== 'rule0'
+                  ? p.rules.find((r) => r.id === relation.type)?.name
+                  : '')}
             </text>
           </g>
         )
@@ -136,16 +136,20 @@ function Drawing({ p, d }: { p: Project; d: Diagram }) {
               rx={['start', 'end', 'use'].includes(i.kind) ? h / 2 : 8}
             />
           )}
-          <text
-            x={cx}
-            y={cy + 4}
-            fill="#242b40"
-            stroke="none"
-            textLength={i.name.length * 7 > w - 24 ? w - 24 : undefined}
-            lengthAdjust="spacingAndGlyphs"
-          >
-            {i.name}
-          </text>
+          {i.image ? (
+            <image x={x} y={y} width={w} height={h} href={i.image} />
+          ) : (
+            <text
+              x={cx}
+              y={cy + 4}
+              fill="#242b40"
+              stroke="none"
+              textLength={i.name.length * 7 > w - 24 ? w - 24 : undefined}
+              lengthAdjust="spacingAndGlyphs"
+            >
+              {i.name}
+            </text>
+          )}
         </g>
       ))}
     </svg>

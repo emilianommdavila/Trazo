@@ -5,7 +5,7 @@ import {
   Handle,
   Position,
   ConnectionMode,
-  MarkerType,
+  NodeToolbar,
   useReactFlow,
   useViewport,
   type NodeProps,
@@ -28,7 +28,11 @@ import {
   Map as MapIcon,
 } from 'lucide-react'
 import { MiniMap } from '@xyflow/react'
-import { type Diagram, type Item, type Kind, colors, size, shapes, uid } from './model'
+import { type Diagram, type Item, type Project, colors, dimensions as itemSize } from './model'
+import { icon, QuickLink } from './Toolbox'
+import { appearance, patternNames } from './catalog'
+import type { ConnectionSpec } from './modeling'
+import { Tips, routes } from './Notation'
 import type { Room, Peer, Presence } from './live'
 
 function Cursors({ room, diagram }: { room: Room; diagram: string }) {
@@ -132,10 +136,15 @@ const icons: Record<string, typeof Play> = {
 const sides = { t: Position.Top, r: Position.Right, b: Position.Bottom, l: Position.Left }
 function Shape({ data, selected }: NodeProps<Node<Item>>) {
   const { kind, color, name, description } = data
-  const Icon = Object.hasOwn(icons, data.icon || kind) ? icons[data.icon || kind] : null
+  const Icon = Object.hasOwn(icons, data.icon || kind)
+    ? icons[data.icon || kind]
+    : data.icon
+      ? icon(data)
+      : null
   const [border, fill, ink] = colors[color]
   return (
     <div
+      data-template={data.template}
       className={`shape ${kind} ${selected ? 'chosen' : ''}`}
       style={{ '--border': border, '--fill': fill, '--ink': ink } as CSSProperties}
     >
@@ -156,8 +165,21 @@ function Shape({ data, selected }: NodeProps<Node<Item>>) {
           color={ink}
         />
       )}
-      <span>{name || 'Sin nombre'}</span>
-      {(kind === 'entity' || kind === 'note') && <small>{description}</small>}
+      {data.image ? (
+        <img src={data.image} alt={name} draggable={false} />
+      ) : (
+        <span>{name || 'Sin nombre'}</span>
+      )}
+      {data.template === 'entity' && (data.field_entity0 || data.field_entity1) ? (
+        <>
+          <small>{data.field_entity0}</small>
+          <small>{data.field_entity1}</small>
+        </>
+      ) : (
+        !data.image &&
+        (kind === 'entity' || kind === 'note') &&
+        description && <small>{description}</small>
+      )}
       {Object.entries(sides).map(([id, position]) => (
         <Handle key={id} id={id} type="source" position={position} />
       ))}
@@ -167,7 +189,7 @@ function Shape({ data, selected }: NodeProps<Node<Item>>) {
 const nodeTypes = { shape: Shape }
 export type Selection = { nodes: string[]; edge?: string }
 export type Change = (mutate: (d: Diagram) => void, merge?: string) => void
-export type Tool = Kind | 'move' | 'hand'
+export type Tool = string
 type Props = {
   active: boolean
   viewportKey: string
@@ -175,15 +197,26 @@ type Props = {
   tool: Tool
   setTool: (t: Tool) => void
   room?: Room
-  diagram: Diagram
+  diagram: Omit<Diagram, 'links'> & { links: (Diagram['links'][number] & { semantic: string })[] }
+  project: Project
+  bar: string[]
+  toolbox: () => void
   items: Item[]
   selection: Selection
   select: (s: Selection) => void
   change: Change
-  add: (kind: Kind, point: XYPosition, id?: string) => void
+  add: (
+    kind: string,
+    point: XYPosition,
+    id?: string,
+    connection?: ConnectionSpec,
+    image?: string,
+  ) => void
 }
-const common: Kind[] = ['task', 'decision', 'start', 'end', 'note', 'text']
 export function Canvas({
+  project,
+  bar: common,
+  toolbox,
   diagram,
   items,
   selection,
@@ -201,6 +234,16 @@ export function Canvas({
   const { zoom } = useViewport()
   const area = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState(false)
+  const [quick, setQuick] = useState('')
+  const [source, start] = useState('')
+  const rule = project.rules.find((r) => 'rel:' + r.id === tool)
+  const latestAdd = useRef(add)
+  latestAdd.current = add
+  useEffect(() => {
+    start('')
+    setQuick('')
+  }, [tool, active])
+  const marker = 'tip-' + diagram.id + '-'
   const [map, setMap] = useState(false)
   const [drag, setDrag] = useState<Record<string, XYPosition>>({})
   const { peers, publish } = usePresence(room, diagram.id, selection, active)
@@ -212,13 +255,16 @@ export function Canvas({
   const byId = new Map(items.map((i) => [i.id, i]))
   const nodes = diagram.places.map(({ id, x, y }) => {
     const data = byId.get(id)!
-    const [width, height] = size(data.kind)
+    const [width, height] = itemSize(data)
     const owner = locked(id)
     const other = owner || peers.find((p) => p.nodes.includes(id))
     return {
       id,
       data,
       position: owner?.moving?.[id] || drag[id] || { x, y },
+      zIndex: ['boundary', 'lane', 'pool', 'fragment', 'composite'].includes(data.template || '')
+        ? -1
+        : 0,
       draggable: tool === 'move' && !owner,
       style: other
         ? {
@@ -234,15 +280,17 @@ export function Canvas({
       selected: selection.nodes.includes(id),
     }
   })
-  const edges = diagram.links.map((e) => {
+  const edges = routes(diagram.links, diagram.places).map((e) => {
     const selected = e.id === selection.edge
     const color = selected ? '#624bea' : '#78859a'
+    const shape = appearance(e.semantic)
     return {
       ...e,
       type: 'smoothstep',
       selected,
-      markerEnd: { type: MarkerType.ArrowClosed, color, width: 17, height: 17 },
-      style: { stroke: color, strokeWidth: 1.55 },
+      markerStart: shape.start ? marker + shape.start : undefined,
+      markerEnd: shape.end ? marker + shape.end : undefined,
+      style: { stroke: color, strokeWidth: 1.55, strokeDasharray: shape.dash ? '7 5' : undefined },
       pathOptions: { borderRadius: 14 },
       labelStyle: {
         fontWeight: 600,
@@ -324,6 +372,7 @@ export function Canvas({
     observer.observe(area.current!)
     const cancel = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setQuick('')
         setTool('move')
         setMore(false)
       }
@@ -334,8 +383,25 @@ export function Canvas({
       window.removeEventListener('keydown', cancel)
     }
   }, [])
-  function drop(kind: Kind, x: number, y: number, id?: string) {
-    add(kind, flow.screenToFlowPosition({ x, y }), id)
+  function drop(kind: string, x: number, y: number, id?: string) {
+    const point = flow.screenToFlowPosition({ x, y })
+    if (kind === 'image' && !id) {
+      const input = document.createElement('input')
+      input.type = 'file'
+      input.accept = 'image/png,image/jpeg,image/webp'
+      input.onchange = () => {
+        const file = input.files?.[0]
+        if (!file) return
+        if (file.size > 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
+          return alert('Elegí un PNG, JPEG o WebP de hasta 1 MB.')
+        const reader = new FileReader()
+        reader.onload = () => {
+          if (area.current) latestAdd.current(kind, point, undefined, undefined, String(reader.result))
+        }
+        reader.readAsDataURL(file)
+      }
+      input.click()
+    } else add(kind, point, id)
     setTool('move')
   }
   // A drop on another visible canvas creates a reference in that canvas'
@@ -352,8 +418,11 @@ export function Canvas({
     box.addEventListener('trazo-reference', receive)
     return () => box.removeEventListener('trazo-reference', receive)
   })
-  function button(k: Kind) {
-    const [name, Icon] = shapes[k]
+  function button(k: string) {
+    const s = project.schemas.find((s) => s.id === k)
+    if (!s) return null
+    const name = s.name,
+      Icon = icon(s)
     return (
       <button
         key={k}
@@ -387,10 +456,17 @@ export function Canvas({
       onDrop={(e) => {
         e.preventDefault()
         const id = e.dataTransfer.getData('item')
-        const kind = byId.get(id)?.kind || (e.dataTransfer.getData('shape') as Kind)
-        if (Object.hasOwn(shapes, kind)) drop(kind, e.clientX, e.clientY, id || undefined)
+        const kind = byId.get(id)?.kind || e.dataTransfer.getData('shape')
+        if (
+          project.schemas.some((s) => s.id === kind) ||
+          (kind.startsWith('pattern:') && Object.hasOwn(patternNames, kind.slice(8)))
+        )
+          drop(kind, e.clientX, e.clientY, id || undefined)
       }}
     >
+      <svg width="0" height="0" style={{ position: 'absolute' }}>
+        <Tips prefix={marker} />
+      </svg>
       <ReactFlow
         id={diagram.id}
         onMoveStart={(e) => {
@@ -409,12 +485,28 @@ export function Canvas({
         selectionOnDrag={tool === 'move'}
         panOnDrag={tool === 'hand' ? true : [1, 2]}
         nodesDraggable={tool === 'move'}
-        nodesConnectable={tool === 'move'}
+        nodesConnectable={tool === 'move' || !!rule}
         elementsSelectable={tool === 'move'}
         onPaneClick={(e) => {
+          setQuick('')
           setMore(false)
+          if (rule) {
+            start('')
+            select({ nodes: [] })
+            return
+          }
           if (tool === 'move') select({ nodes: [] })
           else if (tool !== 'hand') drop(tool, e.clientX, e.clientY)
+        }}
+        onNodeClick={(_, node) => {
+          if (!rule) return
+          if (!source || source === node.id) {
+            start(node.id)
+            select({ nodes: [node.id] })
+            return
+          }
+          add('', node.position, node.id, { source, type: rule.id })
+          setTool('move')
         }}
         onNodesChange={(changes) => {
           const ids = new Set(selection.nodes)
@@ -468,18 +560,27 @@ export function Canvas({
         onEdgeClick={(_, edge) => select({ nodes: [], edge: edge.id })}
         onConnect={(c) => {
           if (c.source === c.target) return
-          const edge = {
-            ...c,
-            id: uid(),
-            sourceHandle: c.sourceHandle || 'b',
-            targetHandle: c.targetHandle || 't',
-            label: '',
-          }
-          change((d) => d.links.push(edge))
-          select({ nodes: [], edge: edge.id })
+          add('', { x: 0, y: 0 }, c.target, { ...c, type: rule?.id || 'rule0' })
+          setTool('move')
         }}
       >
         <Background gap={22} size={1.2} color="#cbd1df" />
+        {active &&
+          tool === 'move' &&
+          selection.nodes.length === 1 &&
+          nodes
+            .filter((n) => n.selected)
+            .map((n) => (
+              <NodeToolbar key={n.id} nodeId={n.id} position={Position.Right} offset={10}>
+                <button
+                  title="Crear relacionado"
+                  className="quick-trigger"
+                  onClick={() => setQuick(n.id)}
+                >
+                  ↗
+                </button>
+              </NodeToolbar>
+            ))}
         {map && (
           <MiniMap
             pannable
@@ -489,6 +590,34 @@ export function Canvas({
           />
         )}
       </ReactFlow>
+      {quick && selection.nodes.includes(quick) && (
+        <QuickLink
+          p={project}
+          d={diagram}
+          id={quick}
+          close={() => setQuick('')}
+          apply={(key, id, type) => {
+            const n = nodes.find((n) => n.id === quick)
+            if (!n) return
+            const [w, h] = itemSize(project.schemas.find((s) => s.id === key)!)
+            const point = { x: n.position.x + n.width + 100 + w / 2, y: n.position.y + n.height / 2 }
+            while (
+              nodes.some(
+                (o) =>
+                  Math.abs(o.position.x + o.width / 2 - point.x) < (w + o.width) / 2 &&
+                  Math.abs(o.position.y + o.height / 2 - point.y) < (h + o.height) / 2,
+              )
+            )
+              point.y += h + 35
+            add(key, point, id, { source: quick, type })
+            if (!id) {
+              manual.current = true
+              flow.setCenter(point.x, point.y, { zoom: flow.getZoom(), duration: 180 }).then(remember)
+            }
+            setQuick('')
+          }}
+        />
+      )}
       {room && <Cursors room={room} diagram={diagram.id} />}
       <div className="tools floating">
         <button
@@ -518,16 +647,31 @@ export function Canvas({
           title="Más formas"
           onClick={() => setMore(!more)}
           className={
-            more || (!common.includes(tool as Kind) && tool !== 'move' && tool !== 'hand')
-              ? 'active'
-              : ''
+            more || (!common.includes(tool) && tool !== 'move' && tool !== 'hand') ? 'active' : ''
           }
         >
           <Shapes />
         </button>
-        {more && <div className="menu extra">{(['entity', 'actor', 'use'] as Kind[]).map(button)}</div>}
+        {more && (
+          <div className="menu extra">
+            {['entity', 'actor', 'use'].filter((k) => !common.includes(k)).map(button)}
+            <button
+              onClick={() => {
+                setMore(false)
+                toolbox()
+              }}
+            >
+              Herramientas…
+            </button>
+          </div>
+        )}
         {tool !== 'move' && tool !== 'hand' && (
-          <div className="hint">Hacé clic para insertar: {shapes[tool][0]} · Esc para cancelar</div>
+          <div className="hint">
+            {rule
+              ? `${rule.name} · Elegí ${source ? 'destino' : 'origen'}`
+              : `Insertar: ${project.schemas.find((s) => s.id === tool)?.name || patternNames[tool.slice(8)]}`}{' '}
+            · Esc para cancelar
+          </div>
         )}
       </div>
       <div className="zoom floating">

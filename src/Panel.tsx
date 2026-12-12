@@ -13,13 +13,14 @@ import {
   priorities,
   statuses,
   shapes,
-  nextCode,
+  createItem,
 } from './model'
 import { allowed, erase, impact, insertRelated, issues, label, relate, showLinks } from './graph'
 import { Reports, exportSheet, Versions } from './Reports'
 import { ImportRows, Scenario } from './Exchange'
 import { Discussion } from './History'
 import { Library } from './Library'
+import { ToolSettings } from './Toolbox'
 
 export const sections = [
   'Modelo',
@@ -112,9 +113,9 @@ export function Properties({
         <input value={i.owner || ''} onChange={(e) => update({ owner: e.target.value }, 'owner')} />
       </label>
       <label>
-        Carpeta
+        Paquete
         <select value={i.folder || ''} onChange={(e) => update({ folder: e.target.value })}>
-          <option value="">Sin carpeta</option>
+          <option value="">Sin paquete</option>
           {p.folders.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
@@ -241,18 +242,9 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
           if (!name.trim()) return
           const s = p.schemas.find((t) => t.id === schema)!
           const id = uid()
-          edit((a) =>
-            a.items.push({
-              id,
-              name: name.trim(),
-              kind: s.kind,
-              color: s.color,
-              code: nextCode(a, s.prefix),
-              template: s.id,
-              description: '',
-              folder: filter.folder,
-            }),
-          )
+          edit((a) => {
+            createItem(a, s, filter.folder || diagram.parent, name.trim(), id)
+          })
           choose(id)
           setName('')
         }}
@@ -301,7 +293,7 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
           {options(priorities)}
         </select>
         <select value={filter.folder} onChange={(e) => set({ ...filter, folder: e.target.value })}>
-          <option value="">Carpetas</option>
+          <option value="">Paquetes</option>
           {p.folders.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
@@ -338,7 +330,7 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
           <FileDown />
           Excel
         </button>
-        <ImportRows p={p} edit={edit} schema={schema} />
+        <ImportRows p={p} edit={edit} schema={schema} folder={filter.folder || diagram.parent} />
       </div>
       {checked.length > 0 && (
         <div className="bar">
@@ -481,7 +473,7 @@ function Trace({ project: p, diagram, selected, edit, choose, open, go }: Props)
   const views = p.diagrams.filter((v) => v.places.some((n) => involved.has(n.id)))
   const direct = p.relations.filter((r) => r.target === start.id || r.source === start.id)
   const chosen = p.rules.find((r) => r.id === create) || p.rules[0]
-  const candidates = p.items.filter((i) => allowed(chosen, start, i))
+  const candidates = p.items.filter((i) => allowed(chosen, start, i, p))
   const destination = candidates.find((i) => i.id === target) || candidates[0]
   const ruleOptions = p.rules.map((r) => (
     <option key={r.id} value={r.id}>
@@ -806,7 +798,7 @@ function Matrix({ project: p, edit, diagram }: Props) {
                     <td key={b.id}>
                       <button
                         className={matches.length ? 'marked' : ''}
-                        disabled={!rule || !allowed(rule, a, b)}
+                        disabled={!rule || !allowed(rule, a, b, p)}
                         title={`${a.name} → ${b.name}: ${matches.map((r) => p.rules.find((t) => t.id === r.type)?.name).join(', ')}`}
                         onClick={() => {
                           if (
@@ -933,9 +925,10 @@ function Templates({ project: p, edit, go }: Props) {
           </select>
         </div>
         <p>
-          La forma y el color se aplican a elementos nuevos de Especificaciones. Los campos se comparten
-          entre todas las fichas del tipo.
+          La forma y el color se aplican a elementos nuevos. Los campos se comparten entre todas las
+          fichas del tipo.
         </p>
+        <ToolSettings key={s.id} p={p} s={s} edit={edit} />
         <h3>Campos personalizados</h3>
         {p.fields
           .filter((f) => f.schema === s.id)

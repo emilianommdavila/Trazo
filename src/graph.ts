@@ -1,8 +1,19 @@
 import { typeOf, uid, type Project, type Item, type Diagram, type Relation, type Rule } from './model'
 
 export const label = (i: Item) => `${i.code} · ${i.name}`
-export function allowed(rule: Rule, a: Item, b: Item) {
-  return a.id !== b.id && (!rule.from || rule.from === typeOf(a)) && (!rule.to || rule.to === typeOf(b))
+export function allowed(
+  rule: Rule,
+  a: Pick<Item, 'id' | 'template' | 'kind'>,
+  b: Pick<Item, 'id' | 'template' | 'kind'>,
+  p: Project,
+) {
+  const types = [a.template || a.kind, b.template || b.kind]
+  return (
+    a.id !== b.id &&
+    (!rule.from || rule.from === types[0]) &&
+    (!rule.to || rule.to === types[1]) &&
+    !p.schemas.some((s) => types.includes(s.id) && s.blocked?.split(',').includes(rule.id))
+  )
 }
 export function erase(p: Project, id: string) {
   p.relations = p.relations.filter((r) => r.id !== id)
@@ -15,10 +26,11 @@ export function relate(p: Project, source: string, target: string, type: string)
   p.relations.push(link)
   return link
 }
-export function showLinks(p: Project, d: Diagram) {
+export function showLinks(p: Project, d: Diagram, only?: string) {
   const placed = new Map(d.places.map((n) => [n.id, n]))
   const visible = new Set(d.links.map((l) => l.id))
   for (const r of p.relations) {
+    if (only && r.id !== only) continue
     const a = placed.get(r.source),
       b = placed.get(r.target)
     if (!a || !b || visible.has(r.id)) continue
