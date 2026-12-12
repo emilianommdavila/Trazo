@@ -33,6 +33,7 @@ export const colors = [
   ['#99a3b5', '#f1f4f8', '#556278'],
 ]
 export type Item = {
+  treeOrder?: number
   id: string
   name: string
   kind: Kind
@@ -63,7 +64,7 @@ export type Link = {
   targetHandle: string
   label: string
 }
-export type Folder = { id: string; name: string; parent: string }
+export type Folder = { id: string; name: string; parent: string; treeOrder?: number }
 export type Diagram = Folder & { places: Place[]; links: Link[]; palette?: string }
 export type Relation = Pick<Link, 'id' | 'source' | 'target' | 'label'> & { type: string }
 export type Schema = {
@@ -421,6 +422,8 @@ export function importProject(raw: string) {
     unique(f.id)
     strings(f.name, f.parent)
   }
+  for (const n of [...p.folders, ...p.diagrams, ...p.items])
+    if (n.treeOrder !== undefined && !Number.isFinite(n.treeOrder)) throw Error()
   normalizeTree(p, true)
   for (const d of p.diagrams) {
     const placed = new Set<string>()

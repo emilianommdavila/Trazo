@@ -63,6 +63,7 @@ function read(root: Row): Project {
       id: row.get('id') as string,
       name: row.get('name') as string,
       palette: row.get('palette') as string | undefined,
+      treeOrder: row.get('treeOrder') as number | undefined,
       parent,
       places,
       links,

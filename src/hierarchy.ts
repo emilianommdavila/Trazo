@@ -11,6 +11,13 @@ export function hierarchy(p: Project) {
     if (!children.has(parent)) children.set(parent, [])
     children.get(parent)!.push(n)
   }
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) => {
+      if (a.treeOrder === undefined) return b.treeOrder === undefined ? 0 : 1
+      if (b.treeOrder === undefined) return -1
+      return a.treeOrder - b.treeOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    })
+  }
   function path(id: string) {
     const list: Entry[] = []
     const seen = new Set<string>()
@@ -77,10 +84,32 @@ export function internal(p: Project, item: Item) {
     p.diagrams.find((v) => v.parent === item.id)
   )
 }
-export function move(p: Project, id: string, parent: string) {
+export type Placement = 'before' | 'after' | 'inside'
+export function move(p: Project, id: string, target: string, placement: Placement = 'inside') {
   const h = hierarchy(p)
+  const anchor = h.index.get(target)
+  if (id === target || (!anchor && placement !== 'inside')) return false
+  const parent = placement === 'inside' ? target : parentOf(anchor!)
   if (!h.canMove(id, parent)) return false
   const n = h.index.get(id)!
+  const siblings = h.children.get(parent) || []
+  const others = siblings.filter((o) => o.id !== id)
+  const at =
+    placement === 'inside' ? others.length : others.indexOf(anchor!) + (placement === 'after' ? 1 : 0)
+  if (siblings[at] === n) return false
+  // Assign positions to legacy rows only when needed. Subsequent moves
+  // normally change one row, so concurrent edits to other branches merge.
+  const left = others[at - 1]?.treeOrder
+  const right = others[at]?.treeOrder
+  const rank =
+    left === undefined ? (right ?? 1) - 1 : right === undefined ? left + 1 : (left + right) / 2
+  if ((at > 0 && left === undefined) || !Number.isFinite(rank) || rank === left || rank === right) {
+    others.splice(at, 0, n)
+    others.forEach((entry, index) => {
+      entry.treeOrder = index
+    })
+  } else n.treeOrder = rank
+  if (parentOf(n) === parent) return true
   if ('kind' in n) n.folder = parent
   else {
     const old = h.index.get(n.parent)

@@ -22,6 +22,8 @@ const properties: Record<string, string> = {
   owner: 'Responsable',
   url: 'Referencia',
   folder: 'Carpeta',
+  parent: 'Contenedor',
+  treeOrder: 'Orden en el explorador',
   places: 'Posiciones',
   links: 'Conexiones',
   color: 'Color',

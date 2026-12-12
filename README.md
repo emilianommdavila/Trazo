@@ -29,6 +29,8 @@ El servidor debe estar encendido. Este modo está pensado para una red de confia
 
 ## Paquetes y caja de herramientas
 
+- Arrastrá un paquete, diagrama o elemento en el explorador. Soltalo en el borde superior o inferior de una fila para ordenarlo antes o después (línea violeta). Soltalo en el centro para colocarlo dentro (fila resaltada). Si mantenés el cursor sobre una rama plegada, se abre. El orden se guarda con el proyecto y se comparte en la sala.
+
 - **Doble clic** en un elemento del lienzo o el explorador para cambiar su nombre. **Enter** guarda y **Esc** cancela. El cambio se refleja en todas las vistas del mismo elemento.
 - Con clic derecho en un elemento, elegí **Nuevo diagrama interno**, **Nuevo elemento hijo** o **Nuevo paquete**. Los elementos creados en un diagrama interno pertenecen al elemento que lo contiene. El menú de cada diagrama permite anidar otros diagramas. Arrastrá entradas del árbol sobre otro contenedor para moverlas o sobre **Proyecto** para llevarlas a la raíz.
 - **↳** abre el diagrama interno principal; **⊞** muestra una vista previa en esa representación y **⊟** la contrae. Para editarlo en paralelo, usá **Abrir al lado**. Elegí el diagrama principal en **Propiedades → Diagrama interno**. Vincular uno existente conserva su ubicación original.

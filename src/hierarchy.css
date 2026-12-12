@@ -97,3 +97,26 @@
   height: 100%;
   min-height: 0;
 }
+.explorer [data-drop='inside'] {
+  background: #eeebff;
+  box-shadow: inset 0 0 0 2px var(--purple);
+  border-radius: 7px;
+}
+.explorer [data-drop='invalid'] {
+  background: #ffefee;
+  box-shadow: inset 0 0 0 1px #e48180;
+}
+.explorer .row[data-drop='before'] {
+  box-shadow: 0 -3px var(--purple);
+  border-radius: 0;
+}
+.explorer .row[data-drop='after'] {
+  box-shadow: 0 3px var(--purple);
+  border-radius: 0;
+}
+.explorer .heading {
+  position: sticky;
+  top: 0;
+  background-color: white;
+  z-index: 3;
+}

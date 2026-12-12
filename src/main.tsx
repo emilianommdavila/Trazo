@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { createPortal } from 'react-dom'
-import { hierarchy, internal, move } from './hierarchy'
+import { hierarchy, internal, move, parentOf, type Placement } from './hierarchy'
 import './hierarchy.css'
 import { produce } from 'immer'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -170,21 +170,61 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     select({ nodes: [id] })
     setContext({ id, x: e.clientX, y: e.clientY, doc, view })
   }
-  function reparent(e: React.DragEvent, parent: string) {
-    e.preventDefault()
-    const id =
-      e.dataTransfer.getData('item') ||
-      e.dataTransfer.getData('diagram') ||
-      e.dataTransfer.getData('folder')
-    if (!id) return
-    if (!h.canMove(id, parent)) {
-      alert('No podés mover un contenedor dentro de sí mismo o de sus descendientes.')
-      return
+  const [collapsed, collapse] = useState<string[]>([])
+  const dragging = useRef('')
+  const [hint, mark] = useState<{ id: string; placement: Placement | 'invalid' }>()
+  useEffect(() => {
+    if (hint?.placement === 'inside' && collapsed.includes(hint.id)) {
+      const timer = window.setTimeout(() => collapse((c) => c.filter((id) => id !== hint.id)), 650)
+      return () => window.clearTimeout(timer)
     }
-    edit((a) => {
-      move(a, id, parent)
-    })
-    reveal(parent)
+  }, [hint, collapsed])
+  function startDrag(e: React.DragEvent, id: string, type: string) {
+    dragging.current = id
+    e.dataTransfer.setData(type, id)
+    e.dataTransfer.effectAllowed = 'copyMove'
+    setMenu('')
+  }
+  function finishDrag() {
+    dragging.current = ''
+    mark(undefined)
+  }
+  function dropZone(id: string) {
+    function destination(e: React.DragEvent) {
+      const rect = e.currentTarget.getBoundingClientRect()
+      const y = (e.clientY - rect.top) / rect.height
+      const placement: Placement = !id ? 'inside' : y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'inside'
+      const parent = placement === 'inside' ? id : parentOf(h.index.get(id)!)
+      const valid = id !== dragging.current && h.canMove(dragging.current, parent)
+      return { placement, parent, valid }
+    }
+    return {
+      'data-drop': hint?.id === id ? hint.placement : undefined,
+      onDragOver: (e: React.DragEvent) => {
+        if (!dragging.current) return
+        e.preventDefault()
+        const { placement, valid } = destination(e)
+        e.dataTransfer.dropEffect = valid ? 'move' : 'none'
+        const next = valid ? placement : 'invalid'
+        if (hint?.id !== id || hint.placement !== next) mark({ id, placement: next })
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          mark((prev) => (prev?.id === id ? undefined : prev))
+      },
+      onDrop: (e: React.DragEvent) => {
+        const source = dragging.current
+        if (!source) return
+        e.preventDefault()
+        const { placement, valid, parent } = destination(e)
+        finishDrag()
+        if (!valid) return
+        edit((a) => {
+          move(a, source, id, placement)
+        })
+        reveal(parent)
+      },
+    }
   }
   const kit = useKit(storage)
   function chooseTool(id: string) {
@@ -201,7 +241,6 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     selection.nodes.length === 1 ? p.items.find((i) => i.id === selection.nodes[0]) : undefined
   const edge = p.relations.find((e) => e.id === selection.edge)
   const [query, setQuery] = useState('')
-  const [collapsed, collapse] = useState<string[]>([])
   const explorer = useRef<HTMLElement>(null)
   useEffect(() => {
     if (item) explorer.current?.querySelector('.element.highlight')?.scrollIntoView({ block: 'nearest' })
@@ -553,10 +592,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     if (!h.children.has(parent)) return null
     return (
       <>
-        {h.children
-          .get(parent)!
-          .filter((o): o is Project['folders'][number] => 'parent' in o && !('places' in o))
-          .map((o) => {
+        {h.children.get(parent)!.map((o) => {
+          if ('parent' in o && !('places' in o)) {
             const closed = !needle && collapsed.includes(o.id)
             return (
               <div key={o.id}>
@@ -564,8 +601,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                   data-entry={o.id}
                   className="row folder"
                   style={{ paddingLeft: 6 + level * 15 }}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => reparent(e, o.id)}
+                  {...dropZone(o.id)}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     setMenu(o.id)
@@ -573,7 +609,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                 >
                   <button
                     draggable
-                    onDragStart={(e) => e.dataTransfer.setData('folder', o.id)}
+                    onDragStart={(e) => startDrag(e, o.id, 'folder')}
                     onClick={() => toggle(o.id)}
                   >
                     {closed ? <ChevronRight /> : <ChevronDown />}
@@ -585,47 +621,42 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                 {!closed && tree(o.id, level + 1)}
               </div>
             )
-          })}
-        {h.children
-          .get(parent)!
-          .filter((o): o is Diagram => 'places' in o && (match(o) || h.children.has(o.id)))
-          .map((o) => (
-            <div key={o.id}>
-              <div
-                data-entry={o.id}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => reparent(e, o.id)}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  setMenu(o.id)
-                }}
-                className={'row ' + (o.id === d.id ? 'current' : '')}
-                style={{ paddingLeft: (h.children.has(o.id) ? 6 : 26) + level * 15 }}
-              >
-                {branch(o.id)}
-                <button
-                  draggable
-                  onDragStart={(e) => e.dataTransfer.setData('diagram', o.id)}
-                  onClick={() => open(o.id)}
-                  onDoubleClick={() => rename(o.id, o.name)}
+          }
+          if (!match(o) && !h.children.has(o.id)) return null
+          if ('places' in o)
+            return (
+              <div key={o.id}>
+                <div
+                  data-entry={o.id}
+                  {...dropZone(o.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setMenu(o.id)
+                  }}
+                  className={'row ' + (o.id === d.id ? 'current' : '')}
+                  style={{ paddingLeft: (h.children.has(o.id) ? 6 : 26) + level * 15 }}
                 >
-                  <Workflow />
-                  <span>{o.name}</span>
-                </button>
-                {actions(o, false)}
+                  {branch(o.id)}
+                  <button
+                    draggable
+                    onDragStart={(e) => startDrag(e, o.id, 'diagram')}
+                    onClick={() => open(o.id)}
+                    onDoubleClick={() => rename(o.id, o.name)}
+                  >
+                    <Workflow />
+                    <span>{o.name}</span>
+                  </button>
+                  {actions(o, false)}
+                </div>
+                {(needle || !collapsed.includes(o.id)) && tree(o.id, level + 1)}
               </div>
-              {(needle || !collapsed.includes(o.id)) && tree(o.id, level + 1)}
-            </div>
-          ))}
-        {h.children
-          .get(parent)!
-          .filter((i): i is Item => 'kind' in i && (match(i) || h.children.has(i.id)))
-          .map((i) => (
+            )
+          const i = o
+          return (
             <div key={i.id}>
               <div
                 data-entry={i.id}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => reparent(e, i.id)}
+                {...dropZone(i.id)}
                 onContextMenu={(e) => contextFor(e, i.id)}
                 className={'row element ' + (item === i ? 'highlight' : '')}
                 style={{ paddingLeft: (h.children.has(i.id) ? 6 : 26) + level * 15 }}
@@ -634,7 +665,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                 <button
                   title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
                   draggable
-                  onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
+                  onDragStart={(e) => startDrag(e, i.id, 'item')}
                   onDoubleClick={() => rename(i.id, i.name)}
                   onClick={() => {
                     select({ nodes: [i.id] })
@@ -656,7 +687,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
               </div>
               {(needle || !collapsed.includes(i.id)) && tree(i.id, level + 1)}
             </div>
-          ))}
+          )
+        })}
       </>
     )
   }
@@ -1082,12 +1114,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
             )
           if (panel === 'Explorador')
             return (
-              <aside className="explorer" ref={explorer}>
-                <div
-                  className="heading"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => reparent(e, '')}
-                >
+              <aside className="explorer" ref={explorer} onDragEnd={finishDrag}>
+                <div className="heading" {...dropZone('')}>
                   Proyecto
                   <div className="spacer" />
                   <button title="Nuevo paquete" onClick={() => addFolder()}>
