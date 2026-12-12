@@ -27,6 +27,35 @@ El servidor debe estar encendido. Este modo está pensado para una red de confia
 4. Creá otro diagrama con `+` y arrastrá un elemento desde el explorador para reutilizarlo. También podés arrastrar un diagrama a una carpeta. En `…` sobre una carpeta podés crear subcarpetas y diagramas.
 5. **Supr** quita la representación y sus conexiones del diagrama actual. **Eliminar del proyecto** elimina el elemento de todos los diagramas. Ctrl+Z y Ctrl+Y deshacen y rehacen durante la sesión del proyecto.
 
+## Modelado, trazabilidad y documentación
+
+| Espacio | Uso |
+| --- | --- |
+| Especificaciones | Crear fichas independientes del lienzo, editar campos, comentar, filtrar, guardar vistas, asignar estados en lote e importar XLSX o CSV. |
+| Trazabilidad | Recorrer relaciones por dirección, profundidad y tipo. Ver el primer camino a cada elemento, exportar impacto o generar un diagrama con las mismas referencias. |
+| Matriz | Cruzar tipos de origen y destino. Seleccionar un tipo de relación para habilitar la edición. El porcentaje de cobertura se basa en orígenes con al menos un destino vinculado. |
+| Plantillas | Definir tipos de elementos, prefijos, forma, color, campos adicionales y restricciones de origen/destino por relación. Los campos obligatorios faltantes aparecen en Indicadores. |
+| Biblioteca | Publicar una selección para incorporar o actualizar otros proyectos manualmente. Guardar una estructura para nuevos proyectos, sin sus instancias ni conexiones. El catálogo es local al navegador y a la dirección usada. |
+| Reportes | Armar documentos con variables, fragmentos y secciones ordenadas, filtrar por carpeta, ficha o tipo. Generar DOCX, HTML y PDF con el diálogo de impresión. Incluir un esquema del diagrama y descargarlo como PNG o SVG. |
+| Indicadores | Revisar estados, posibles duplicados, campos obligatorios faltantes, elementos sin relaciones, descripción o diagrama. |
+| Versiones | Comparar el modelo con una línea base, exportar las diferencias y restaurar una versión. La actividad reciente es un historial de trabajo, no una auditoría inmutable. |
+
+### Ejemplo de trabajo
+
+1. En **Especificaciones**, creá un requerimiento funcional y un caso de uso. En el flujo principal del caso de uso, ingresá un paso por línea. Expandí **Escenario** para generar actividades o un caso de prueba.
+2. En **Matriz** elegí origen «Caso de uso», destino «Requerimiento funcional» y relación «Satisface». Presioná `+` en la celda correspondiente.
+3. Desde el requerimiento abrí **Trazabilidad**, elegí las relaciones entrantes y generá el diagrama. La relación pertenece al modelo y se puede mostrar en varios diagramas. Quitar la representación de un diagrama conserva la relación global.
+4. Guardá una línea base en **Versiones** antes de modificar las fichas.
+5. En **Reportes**, filtrá por tipo y usá **Documento por secciones** para agregar una sección por grupo. Sin secciones se utiliza directamente la selección actual. El cuerpo se repite por elemento, con la primera línea como título. Ejemplos: `{{codigo}}`, `{{campo:Flujo principal}}`, `{{#responsable}}Responsable: {{responsable}}{{/responsable}}`.
+
+### Importación
+
+La primera fila del CSV o de la primera hoja XLSX contiene los encabezados. `Nombre` es obligatorio. Se reconocen `Código`, `Tipo`, `Descripción`, `Estado`, `Prioridad`, `Responsable` y los nombres de los campos personalizados. Si falta `Tipo`, se usa el tipo seleccionado al crear elementos. La importación se confirma en bloque y rechaza códigos repetidos.
+
+### Comprobaciones
+
+Ejecutá `npm.cmd test` y `npm.cmd run build`. Los proyectos antiguos se migran al abrirlos: los IDs de las conexiones pasan a ser IDs de relaciones y las vistas mantienen sus posiciones y puntos de conexión.
+
 ## Datos
 
 Los proyectos locales se guardan en IndexedDB del navegador para la dirección exacta indicada arriba. Para editar en varias pestañas usá una sala. Antes de borrar datos del navegador o cambiar de equipo, usá **Exportar**.

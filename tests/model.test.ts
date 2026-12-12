@@ -2,6 +2,69 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { demo, importProject, type Diagram } from '../src/model'
 import { impact, insertRelated, relate, erase, allowed } from '../src/graph'
+import { readItems } from '../src/Exchange'
+import { record } from '../src/History'
+import { produce } from 'immer'
+
+test('la importación asigna códigos, preserva campos de escenarios y rechaza duplicados', () => {
+  const p = demo()
+  const rows = readItems(
+    p,
+    [
+      ['Nombre', 'Tipo', 'Flujo principal'],
+      ['Registrar', 'Caso de uso', 'Abrir\nGuardar'],
+      ['Buscar', 'Caso de uso', 'Consultar'],
+    ],
+    'task',
+  )
+  assert.deepEqual(
+    rows.map((i) => i.code),
+    ['CU-001', 'CU-002'],
+  )
+  assert.equal(rows[0].field_use2, 'Abrir\nGuardar')
+  assert.throws(
+    () =>
+      readItems(
+        p,
+        [
+          ['Nombre', 'Código'],
+          ['Copia', p.items[0].code!],
+        ],
+        'task',
+      ),
+    /ya existe/,
+  )
+})
+test('el historial agrupa la edición de texto y conserva los otros registros', () => {
+  const p = demo()
+  const first = record(
+    p,
+    produce(p, (d) => {
+      d.items[0].name = 'A'
+    }),
+    'A',
+    'edit1',
+  )
+  const second = record(
+    first,
+    produce(first, (d) => {
+      d.items[1].status = 'Aprobado'
+    }),
+    'B',
+    'edit2',
+  )
+  const last = record(
+    second,
+    produce(second, (d) => {
+      d.items[0].name = 'Alta'
+    }),
+    'A',
+    'edit1',
+  )
+  assert.equal(last.saved.length, 2)
+  assert.match(last.saved[0].data, /Inicio → Alta/)
+  assert.equal(importProject(JSON.stringify(last)).saved.length, 2)
+})
 
 test('una relación sobrevive a quitar una vista y se elimina globalmente por su ID', () => {
   const p = demo()

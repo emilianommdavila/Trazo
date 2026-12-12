@@ -403,11 +403,34 @@ export function importProject(raw: string) {
     if (!Object.hasOwn(shapes, s.kind) || !colors[s.color]) throw Error()
   }
   for (const kind of Object.keys(shapes)) if (!p.schemas.some((s) => s.id === kind)) throw Error()
-  for (const i of p.items) if (!schemaOf(p, i)) throw Error()
+  if (
+    !p.reports.length ||
+    !p.schemas.some((s) => s.id === 'requirement') ||
+    !p.rules.some((r) => r.id === 'rule0')
+  )
+    throw Error()
+  for (const i of p.items) {
+    if (!schemaOf(p, i)) throw Error()
+    strings(i.code!, i.owner ?? '', i.priority ?? '', i.status ?? '', i.url ?? '', i.template ?? '')
+    for (const [key, value] of Object.entries(i))
+      if (key.startsWith('field_') && typeof value !== 'string') throw Error()
+  }
   for (const f of p.fields) strings(f.name, f.type, f.schema, f.options)
   for (const rule of p.rules) strings(rule.name, rule.from, rule.to)
   for (const r of p.reports) strings(r.name, r.title, r.intro, r.body, r.footer)
-  for (const s of p.saved) strings(s.name, s.category, s.data)
+  for (const s of p.saved) {
+    strings(s.name, s.category, s.data)
+    if (s.category === 'activity') {
+      const event = JSON.parse(s.data)
+      if (!Array.isArray(event.ids) || !Array.isArray(event.lines)) throw Error()
+      strings(event.date, event.author, ...event.lines, ...event.ids)
+    }
+    if (s.category.startsWith('section:') || ['matrix', 'query'].includes(s.category)) {
+      const filter = JSON.parse(s.data)
+      if (!filter || typeof filter !== 'object' || Array.isArray(filter)) throw Error()
+      if (s.category === 'query') strings(filter.text)
+    }
+  }
   for (const r of p.relations) {
     strings(r.label, r.type)
     if (

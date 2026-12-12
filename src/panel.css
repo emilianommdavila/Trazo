@@ -316,3 +316,25 @@
     display: block;
   }
 }
+.workspace details,
+.edition {
+  padding: 14px 0;
+  border-block-start: 1px solid var(--line);
+  margin-top: 14px;
+}
+.workspace summary {
+  cursor: pointer;
+  color: var(--purple);
+  font-weight: 600;
+}
+.workspace details[open] > summary {
+  margin-bottom: 14px;
+}
+.activity {
+  max-height: 350px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.activity p {
+  margin: 4px 0 12px;
+}

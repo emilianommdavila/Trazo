@@ -17,6 +17,9 @@ import {
 } from './model'
 import { allowed, erase, impact, insertRelated, issues, label, relate, showLinks } from './graph'
 import { Reports, exportSheet, Versions } from './Reports'
+import { ImportRows, Scenario } from './Exchange'
+import { Discussion } from './History'
+import { Library } from './Library'
 
 export const sections = [
   'Modelo',
@@ -24,17 +27,20 @@ export const sections = [
   'Trazabilidad',
   'Matriz',
   'Plantillas',
+  'Biblioteca',
   'Reportes',
   'Indicadores',
   'Versiones',
 ] as const
 export type Section = (typeof sections)[number]
 export type Props = {
+  author: string
   section: Section
   project: Project
   diagram: Diagram
   selected?: Item
   edit: Edit
+  insert?: (p: Project) => void
   choose: (id: string) => void
   go: (s: Section) => void
   open: (view: string, item?: string) => void
@@ -201,7 +207,7 @@ function SavedFilters({
     </>
   )
 }
-function Specifications({ project: p, selected: i, choose, go, open, diagram, edit }: Props) {
+function Specifications({ project: p, selected: i, choose, go, open, diagram, edit, author }: Props) {
   const [filter, set] = useState({ text: '', type: '', status: '', priority: '', folder: '', issue: '' })
   const [schema, setSchema] = useState('requirement')
   const [name, setName] = useState('')
@@ -332,6 +338,7 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
           <FileDown />
           Excel
         </button>
+        <ImportRows p={p} edit={edit} schema={schema} />
       </div>
       {checked.length > 0 && (
         <div className="bar">
@@ -447,6 +454,8 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
                 />
               </label>
               <Properties p={p} i={i} update={update} />
+              {typeOf(i) === 'use' && <Scenario i={i} edit={edit} choose={choose} open={open} />}
+              <Discussion key={i.id} p={p} i={i} edit={edit} author={author} />
               <p>{issues(p, i).join(' · ')}</p>
             </>
           ) : (
@@ -468,15 +477,11 @@ function Trace({ project: p, diagram, selected, edit, choose, open, go }: Props)
     return <button onClick={() => go('Especificaciones')}>Creá elementos para comenzar →</button>
   const byId = new Map(p.items.map((i) => [i.id, i]))
   const hits = impact(p, start.id, direction, Number(depth), type)
-  const views = p.diagrams.filter((v) => v.places.some((n) => hits.some((h) => h.id === n.id)))
+  const involved = new Set(hits.map((h) => h.id))
+  const views = p.diagrams.filter((v) => v.places.some((n) => involved.has(n.id)))
   const direct = p.relations.filter((r) => r.target === start.id || r.source === start.id)
-  const candidates = p.items.filter((i) =>
-    allowed(
-      p.rules.find((r) => r.id === create)!,
-      start,
-      i,
-    ),
-  )
+  const chosen = p.rules.find((r) => r.id === create) || p.rules[0]
+  const candidates = p.items.filter((i) => allowed(chosen, start, i))
   const destination = candidates.find((i) => i.id === target) || candidates[0]
   const ruleOptions = p.rules.map((r) => (
     <option key={r.id} value={r.id}>
@@ -613,7 +618,7 @@ function Trace({ project: p, diagram, selected, edit, choose, open, go }: Props)
           <h3>Relacionar desde {start.code}</h3>
           <label>
             Tipo de relación
-            <select value={create} onChange={(e) => setCreate(e.target.value)}>
+            <select value={chosen.id} onChange={(e) => setCreate(e.target.value)}>
               {ruleOptions}
             </select>
           </label>
@@ -632,12 +637,12 @@ function Trace({ project: p, diagram, selected, edit, choose, open, go }: Props)
             disabled={
               !destination ||
               direct.some(
-                (r) => r.source === start.id && r.target === destination.id && r.type === create,
+                (r) => r.source === start.id && r.target === destination.id && r.type === chosen.id,
               )
             }
             onClick={() =>
               edit((a) => {
-                relate(a, start.id, destination.id, create)
+                relate(a, start.id, destination.id, chosen.id)
                 showLinks(
                   a,
                   a.diagrams.find((v) => v.id === diagram.id)!,
@@ -683,14 +688,17 @@ function Matrix({ project: p, edit, diagram }: Props) {
   const rule = p.rules.find((r) => r.id === filter.rule)
   const cols = p.items.filter((i) => !filter.to || typeOf(i) === filter.to)
   const links = new Map<string, typeof p.relations>()
+  const targets = new Set(cols.map((i) => i.id))
+  const covered = new Set<string>()
   const key = (s: string, t: string) => JSON.stringify([s, t])
   for (const r of p.relations)
     if (!rule || rule.id === r.type) {
+      if (targets.has(r.target)) covered.add(r.source)
       const k = key(r.source, r.target)
       links.set(k, [...(links.get(k) || []), r])
     }
   const source = p.items.filter((i) => !filter.from || typeOf(i) === filter.from)
-  const uncovered = source.filter((i) => !cols.some((j) => links.has(key(i.id, j.id))))
+  const uncovered = source.filter((i) => !covered.has(i.id))
   const rows = filter.missing ? uncovered : source
   const [page, pageTo] = useState(0)
   const [offset, shift] = useState(0)
@@ -1071,6 +1079,7 @@ export function Panel(props: Props) {
     Trazabilidad: <Trace {...props} />,
     Matriz: <Matrix {...props} />,
     Plantillas: <Templates {...props} />,
+    Biblioteca: <Library {...props} />,
     Reportes: <Reports {...props} />,
     Indicadores: <Indicators {...props} />,
     Versiones: <Versions {...props} />,

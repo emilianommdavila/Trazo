@@ -92,6 +92,11 @@ function read(root: Row): Project {
   }
   project.relations = project.relations.filter((r) => itemIds.has(r.source) && itemIds.has(r.target))
   const valid = new Set(project.relations.map((r) => r.id))
+  // Undoing another entity's creation can leave concurrent references.
+  const types = new Set(project.schemas.map((s) => s.id))
+  const rules = new Set(project.rules.map((r) => r.id))
+  for (const item of items) if (item.template && !types.has(item.template)) delete item.template
+  for (const relation of project.relations) if (!rules.has(relation.type)) relation.type = 'rule0'
   for (const view of project.diagrams) view.links = view.links.filter((l) => valid.has(l.id))
   return upgrade(project)
 }

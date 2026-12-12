@@ -13,6 +13,7 @@ import {
   statuses,
 } from './model'
 import type { Props } from './Panel'
+import { History } from './History'
 import { issues, label } from './graph'
 
 function save(name: string, blob: Blob) {
@@ -178,10 +179,25 @@ export function Reports({ project: p, diagram, edit }: Props) {
   const body = useRef<HTMLTextAreaElement>(null)
   const [error, warn] = useState('')
   const drawing = p.diagrams.find((v) => v.id === view)
-  const list = p.items.filter(
+  const filtered = p.items.filter(
     (i) =>
       (!type || typeOf(i) === type) && (!folder || i.folder === folder) && (!single || single === i.id),
   )
+  const parts = p.saved.filter((x) => x.category === `section:${report.id}`)
+  const groups = parts.map((part) => {
+    const q = JSON.parse(part.data) as { type: string; folder: string; single: string }
+    return {
+      heading: part.name,
+      items: p.items.filter(
+        (i) =>
+          (!q.type || typeOf(i) === q.type) &&
+          (!q.folder || q.folder === i.folder) &&
+          (!q.single || q.single === i.id),
+      ),
+    }
+  })
+  const list = parts.length ? groups.flatMap((g) => g.items) : filtered
+  const fragments = p.saved.filter((s) => s.category === 'fragment')
   const common: Record<string, string> = {
     proyecto: p.name,
     fecha: new Date().toLocaleDateString('es-AR'),
@@ -218,7 +234,12 @@ export function Reports({ project: p, diagram, edit }: Props) {
         calidad: issues(p, i).join(', ') || 'Sin observaciones',
       })
     }
-    return text.replace(/\{\{([^{}]+)\}\}/g, (_, key) => (Object.hasOwn(data, key) ? data[key] : ''))
+    return text
+      .replace(/\{\{fragmento:([^{}]+)\}\}/g, (_, id) => fragments.find((f) => f.id === id)?.data || '')
+      .replace(/\{\{#([^{}]+)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_, key, block) =>
+        Object.hasOwn(data, key) && data[key] ? block : '',
+      )
+      .replace(/\{\{([^{}]+)\}\}/g, (_, key) => (Object.hasOwn(data, key) ? data[key] : ''))
   }
   function update(key: 'name' | 'title' | 'intro' | 'body' | 'footer', value: string) {
     edit((a) => {
@@ -228,7 +249,9 @@ export function Reports({ project: p, diagram, edit }: Props) {
   const title = render(report.title),
     intro = render(report.intro),
     footer = render(report.footer)
-  const entries = list.map((i) => render(report.body, i))
+  const entries = parts.length
+    ? groups.flatMap((g, n) => [`${n + 1}. ${g.heading}`, ...g.items.map((i) => render(report.body, i))])
+    : list.map((i) => render(report.body, i))
   async function word() {
     warn('')
     try {
@@ -237,6 +260,11 @@ export function Reports({ project: p, diagram, edit }: Props) {
         new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
         ...intro.split('\n').map((text) => new Paragraph(text)),
       ]
+      if (groups.length)
+        children.push(
+          new Paragraph({ text: 'Índice', heading: HeadingLevel.HEADING_1 }),
+          ...groups.map((g, n) => new Paragraph(`${n + 1}. ${g.heading}`)),
+        )
       for (const entry of entries) {
         const [head, ...other] = entry.split('\n')
         children.push(
@@ -358,6 +386,76 @@ export function Reports({ project: p, diagram, edit }: Props) {
       {error && <p className="danger">{error}</p>}
       <div className="split report">
         <div className="paper designer">
+          <details>
+            <summary>Documento por secciones ({parts.length})</summary>
+            <p>
+              Agregá secciones con los filtros de la barra superior. Se actualizarán al cambiar el
+              modelo.
+            </p>
+            {parts.map((part, n) => (
+              <div className="bar" key={part.id}>
+                {n + 1}. {part.name}
+                <button
+                  title="Quitar sección"
+                  onClick={() =>
+                    edit((a) => {
+                      a.saved = a.saved.filter((s) => s.id !== part.id)
+                    })
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              onClick={() => {
+                const name = prompt('Título de sección')?.trim()
+                if (name)
+                  edit((a) =>
+                    a.saved.push({
+                      id: uid(),
+                      name,
+                      category: `section:${report.id}`,
+                      data: JSON.stringify({ type, folder, single }),
+                    }),
+                  )
+              }}
+            >
+              <Plus />
+              Agregar sección ({filtered.length})
+            </button>
+          </details>
+          <details>
+            <summary>Fragmentos reutilizables</summary>
+            {fragments.map((f) => (
+              <div key={f.id}>
+                <label>
+                  {f.name}
+                  <textarea
+                    value={f.data}
+                    onChange={(e) =>
+                      edit((a) => {
+                        a.saved.find((s) => s.id === f.id)!.data = e.target.value
+                      }, f.id)
+                    }
+                  />
+                </label>
+                <button onClick={() => update('body', report.body + `\n{{fragmento:${f.id}}}`)}>
+                  Insertar en bloque
+                </button>
+              </div>
+            ))}
+            <button
+              onClick={() => {
+                const name = prompt('Nombre de fragmento')?.trim()
+                if (name) edit((a) => a.saved.push({ id: uid(), name, category: 'fragment', data: '' }))
+              }}
+            >
+              <Plus />
+              Crear fragmento
+            </button>
+            <p>Condicional: {'{{#descripcion}}Detalle: {{descripcion}}{{/descripcion}}'}</p>
+          </details>
           <h3>Editor de plantilla · guardado automático</h3>
           <label>
             Nombre
@@ -455,10 +553,20 @@ export function Reports({ project: p, diagram, edit }: Props) {
         <div ref={preview} className="paper preview">
           <h1>{title}</h1>
           <p>{intro}</p>
+          {!!groups.length && (
+            <>
+              <h2>Índice</h2>
+              {groups.map((g, n) => (
+                <div key={n}>
+                  {n + 1}. {g.heading}
+                </div>
+              ))}
+            </>
+          )}
           {entries.map((entry, i) => {
             const [heading, ...rest] = entry.split('\n')
             return (
-              <section key={list[i].id}>
+              <section key={i}>
                 <h2>{heading}</h2>
                 {rest.join('\n')}
               </section>
@@ -519,6 +627,7 @@ export function Versions({ project: p, edit }: Props) {
   return (
     <div className="paper">
       <h2>Líneas base</h2>
+      <History p={p} />
       <p>
         Guardá una referencia del modelo para comparar cambios posteriores. Restaurar también afecta a
         quienes editan esta sala.

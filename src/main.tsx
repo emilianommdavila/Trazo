@@ -55,6 +55,7 @@ import { nextCode, schemaOf, typeOf } from './model'
 import { erase, showLinks } from './graph'
 import { Panel, Properties, sections, type Section } from './Panel'
 import './panel.css'
+import { record } from './History'
 
 function SymbolIcon({ item }: { item: Item }) {
   const Icon = shapes[item.kind][1]
@@ -120,6 +121,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const past = useRef<Project[]>([]),
     future = useRef<Project[]>([])
   const group = useRef('')
+  const eventGroup = useRef('')
+  const author = room?.provider.awareness.getLocalState()?.user.name || 'Usuario local'
   const flow = useReactFlow()
   useEffect(() => {
     if (room) return
@@ -144,22 +147,25 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     })
   }
   function edit(fn: (project: Project) => void, key = '') {
-    if (room) {
-      const next = produce(p, (draft) => {
+    const merge = !!key && key === group.current
+    if (!merge) eventGroup.current = uid()
+    const next = record(
+      p,
+      produce(p, (draft) => {
         fn(draft)
-      })
-      room.apply(p, next, !!key && key === group.current)
+      }),
+      author,
+      eventGroup.current,
+    )
+    if (room) {
+      room.apply(p, next, merge)
       group.current = key
       return
     }
     if (!key || key !== group.current) past.current = [...past.current.slice(-59), p]
     group.current = key
     future.current = []
-    replace(
-      produce(p, (draft) => {
-        fn(draft)
-      }),
-    )
+    replace(next)
   }
   const change: Change = (fn, key) =>
     edit((project) => {
@@ -623,6 +629,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
       </div>
       {section !== 'Modelo' ? (
         <Panel
+          author={author}
+          insert={room ? undefined : insertProject}
           key={p.id}
           section={section}
           project={p}
