@@ -96,7 +96,9 @@ function Modal({ dialog, close }: { dialog: Dialog; close: () => void }) {
             {dialog.apply ? 'Cancelar' : 'Cerrar'}
           </button>
           {dialog.apply && (
-            <button className="primary">{dialog.value !== undefined ? 'Guardar' : 'Eliminar'}</button>
+            <button className="primary">
+              {dialog.value !== undefined ? 'Guardar' : 'Eliminar'}
+            </button>
           )}
         </footer>
       </form>
@@ -104,7 +106,15 @@ function Modal({ dialog, close }: { dialog: Dialog; close: () => void }) {
   )
 }
 const none: Selection = { nodes: [] }
-function App({ initial, room, invite = false }: { initial: Workspace; room?: Room; invite?: boolean }) {
+function App({
+  initial,
+  room,
+  invite = false,
+}: {
+  initial: Workspace
+  room?: Room
+  invite?: boolean
+}) {
   const [workspace, setWorkspace] = useState(initial)
   const p = room ? initial.projects[0] : workspace.projects.find((x) => x.id === workspace.active)!
   const [active, setActive] = useState(p.diagrams[0].id)
@@ -193,7 +203,13 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     function destination(e: React.DragEvent) {
       const rect = e.currentTarget.getBoundingClientRect()
       const y = (e.clientY - rect.top) / rect.height
-      const placement: Placement = !id ? 'inside' : y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'inside'
+      const placement: Placement = !id
+        ? 'inside'
+        : y < 0.28
+          ? 'before'
+          : y > 0.72
+            ? 'after'
+            : 'inside'
       const parent = placement === 'inside' ? id : parentOf(h.index.get(id)!)
       const valid = id !== dragging.current && h.canMove(dragging.current, parent)
       return { placement, parent, valid }
@@ -243,7 +259,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const [query, setQuery] = useState('')
   const explorer = useRef<HTMLElement>(null)
   useEffect(() => {
-    if (item) explorer.current?.querySelector('.element.highlight')?.scrollIntoView({ block: 'nearest' })
+    if (item)
+      explorer.current?.querySelector('.element.highlight')?.scrollIntoView({ block: 'nearest' })
   }, [item?.id])
   const [menu, setMenu] = useState('')
   const [dialog, ask] = useState<Dialog>()
@@ -346,9 +363,18 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     select(selected ? { nodes: [selected] } : none)
   }
   function addDiagram(parent = '', beside?: string) {
+    const owner = p.items.find((i) => i.id === parent)
+    const suggested =
+      owner?.template === 'system'
+        ? 'c4container'
+        : owner?.template === 'container'
+          ? 'c4component'
+          : owner?.template === 'component' && d.palette === 'c4component'
+            ? 'c4code'
+            : undefined
     ask({
       title: 'Nuevo diagrama',
-      body: <Wizard recent={kit.prefs.diagrams} />,
+      body: <Wizard recent={kit.prefs.diagrams} suggested={suggested} />,
       value: `Diagrama ${p.diagrams.length + 1}`,
       apply: (name: string, form: FormData) => {
         const palette = String(form.get('palette'))
@@ -485,7 +511,9 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
       )
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' }))
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' }),
+    )
     const a = document.createElement('a')
     a.href = url
     a.download = p.name + '.trazo.json'
@@ -583,7 +611,11 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   function branch(id: string) {
     const closed = !needle && collapsed.includes(id)
     return h.children.has(id) ? (
-      <button className="tree-toggle" title={closed ? 'Desplegar' : 'Plegar'} onClick={() => toggle(id)}>
+      <button
+        className="tree-toggle"
+        title={closed ? 'Desplegar' : 'Plegar'}
+        onClick={() => toggle(id)}
+      >
         {closed ? <ChevronRight /> : <ChevronDown />}
       </button>
     ) : null
@@ -873,7 +905,10 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         </div>
         <i />
         <div className="relative">
-          <button className="project" onClick={() => setMenu(menu === 'projects' ? '' : 'projects')}>
+          <button
+            className="project"
+            onClick={() => setMenu(menu === 'projects' ? '' : 'projects')}
+          >
             <Folder />
             <span>{p.name}</span>
             <ChevronDown />
@@ -1143,21 +1178,22 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
                       body: (
                         <>
                           <p>
-                            Elegí una forma de la barra inferior y hacé clic en el lienzo. Para conectar
-                            formas, arrastrá desde uno de los puntos de su borde hasta otro elemento.
+                            Elegí una forma de la barra inferior y hacé clic en el lienzo. Para
+                            conectar formas, arrastrá desde uno de los puntos de su borde hasta otro
+                            elemento.
                           </p>
                           <p>
-                            Arrastrá un elemento del explorador a otro diagrama para reutilizarlo. El
-                            nombre, la descripción y el color se comparten.
+                            Arrastrá un elemento del explorador a otro diagrama para reutilizarlo.
+                            El nombre, la descripción y el color se comparten.
                           </p>
                           <p>
-                            Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr: quitar
-                            del diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
+                            Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr:
+                            quitar del diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
                           </p>
                           <p>
-                            Compartir crea una sala independiente. Las salas se guardan en el servidor y
-                            los proyectos locales en este navegador. Exportá un JSON como copia de
-                            seguridad.
+                            Compartir crea una sala independiente. Las salas se guardan en el
+                            servidor y los proyectos locales en este navegador. Exportá un JSON como
+                            copia de seguridad.
                           </p>
                         </>
                       ),

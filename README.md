@@ -2,6 +2,20 @@
 
 Editor colaborativo de modelos y diagramas. Requiere Node.js 22.13+ y un navegador moderno.
 
+## Arquitectura empresarial
+
+Entrá en **Arquitectura** o elegí la perspectiva **Arquitectura empresarial**.
+
+1. Creá una capacidad y una aplicación. En la ficha de la aplicación elegí **Soporta**, seleccioná la capacidad y presioná **Vincular**.
+2. Completá madurez, riesgo y criticidad para explorar el mapa de **Capacidades**. **Aplicaciones** clasifica por TIME con un umbral del 50 % en adecuación funcional y técnica. Los valores faltantes quedan sin evaluar.
+3. Con **Nuevo TO-BE**, proyectá altas, retiros, cambios y vínculos. Cada escenario sigue los datos actuales salvo en los campos modificados. **Brechas** compara con AS-IS y permite revertir cambios individuales. El selector afecta solo a esta ventana. Las nuevas líneas base incluyen los escenarios, consultas y ciclos ADM.
+4. En **Impacto**, ajustá sentido, profundidad y relación. Guardá la consulta para recalcularla o generá un diagrama fijo desde AS-IS.
+5. En **TOGAF ADM**, creá ciclos con actividades por fase, responsables, fechas y artefactos. **Roadmap** muestra los períodos de iniciativas, paquetes de trabajo, brechas y entregables. **Gobierno** reúne decisiones, riesgos, estándares y alertas.
+
+En **Plantillas** configurá herencia, estereotipos y cardinalidades por origen. El asistente de diagramas ofrece cuatro niveles C4 y una paleta ArchiMate ampliada. Son ayudas de modelado sin validación integral de los estándares.
+
+En el lienzo, **Organizar** permite ajustar la cuadrícula, distribuir con ELK, alinear la selección, bloquear posiciones, cambiar capas y personalizar cada representación. Seleccioná un conector para agregar puntos o recuperar la ruta automática.
+
 ## Inicio
 
 Desde esta carpeta, ejecutá `npm.cmd ci` si faltan las dependencias y elegí un modo. Abrí http://127.0.0.1:5173 en el equipo anfitrión.

@@ -31,13 +31,13 @@ export function PaletteOptions() {
     </option>
   ))
 }
-export function Wizard({ recent }: { recent: string[] }) {
+export function Wizard({ recent, suggested }: { recent: string[]; suggested?: string }) {
   const [family, set] = useState('Todas')
-  const [key, choose] = useState(recent[0] || 'free')
+  const [key, choose] = useState(suggested || recent[0] || 'free')
   return (
     <div className="wizard">
       <div>
-        {['Todas', 'Recientes', 'UML', 'Negocio', 'Libre'].map((f) => (
+        {['Todas', 'Recientes', 'UML', 'C4', 'Arquitectura', 'Negocio', 'Libre'].map((f) => (
           <button type="button" key={f} aria-pressed={family === f} onClick={() => set(f)}>
             {f}
           </button>
@@ -50,11 +50,15 @@ export function Wizard({ recent }: { recent: string[] }) {
               family === 'Todas' ||
               (family === 'Recientes'
                 ? recent.includes(id)
-                : family === 'UML'
-                  ? p.name.startsWith('UML')
-                  : family === 'Libre'
-                    ? ['free', 'custom'].includes(id)
-                    : !p.name.startsWith('UML') && !['free', 'custom'].includes(id)),
+                : family === 'C4'
+                  ? id.startsWith('c4')
+                  : family === 'Arquitectura'
+                    ? ['archimate', 'strategy', 'portfolio', 'governance'].includes(id)
+                    : family === 'UML'
+                      ? p.name.startsWith('UML')
+                      : family === 'Libre'
+                        ? ['free', 'custom'].includes(id)
+                        : !p.name.startsWith('UML') && !['free', 'custom'].includes(id)),
           )
           .map(([id, p]) => (
             <button key={id} type="button" aria-pressed={key === id} onClick={() => choose(id)}>
@@ -107,7 +111,9 @@ export function useKit(storage: string) {
   return { prefs, save, remember }
 }
 export function icon(s: Pick<Schema, 'kind' | 'icon'>) {
-  return shapes[s.icon && Object.hasOwn(shapes, s.icon) ? (s.icon as keyof typeof shapes) : s.kind][1]
+  return shapes[
+    s.icon && Object.hasOwn(shapes, s.icon) ? (s.icon as keyof typeof shapes) : s.kind
+  ][1]
 }
 export function ToolSettings({ s, p, edit }: { s: Schema; p: Project; edit: Edit }) {
   const update = (patch: Partial<Schema>) =>
@@ -222,7 +228,9 @@ function Line({ id }: { id: string }) {
   return (
     <svg viewBox="0 0 40 16" width="40" stroke="currentColor" fill="none">
       <path d="M1 8H38" strokeDasharray={dash ? '4 3' : undefined} />
-      {start && <path d="M1 8L8 3L15 8L8 13Z" fill={start === 'diamond' ? 'white' : 'currentColor'} />}
+      {start && (
+        <path d="M1 8L8 3L15 8L8 13Z" fill={start === 'diamond' ? 'white' : 'currentColor'} />
+      )}
       {end && (
         <path
           d={'M29 2L39 8L29 14' + (end === 'open' ? '' : 'Z')}
@@ -321,7 +329,10 @@ export function Toolbox({
   async function load(file: File) {
     try {
       const data = JSON.parse(await file.text())
-      if (data.format !== 'trazo-kit-1' || ![data.schemas, data.rules, data.fields].every(Array.isArray))
+      if (
+        data.format !== 'trazo-kit-1' ||
+        ![data.schemas, data.rules, data.fields].every(Array.isArray)
+      )
         throw Error()
       const prefs = validate(data.prefs)
       const source = importProject(
@@ -332,7 +343,11 @@ export function Toolbox({
           fields: data.fields,
         }),
       )
-      if (!confirm('¿Importar la caja y actualizar las plantillas y reglas con el mismo identificador?'))
+      if (
+        !confirm(
+          '¿Importar la caja y actualizar las plantillas y reglas con el mismo identificador?',
+        )
+      )
         return
       edit((a) => {
         for (const key of ['schemas', 'rules', 'fields'] as const) {
@@ -385,7 +400,9 @@ export function Toolbox({
           return rows.length ? (
             <details
               key={name}
-              open={!!query || !['Recientes', 'Comunes', 'Patrones', 'Otras relaciones'].includes(name)}
+              open={
+                !!query || !['Recientes', 'Comunes', 'Patrones', 'Otras relaciones'].includes(name)
+              }
             >
               <summary>
                 {name} <small>{rows.length}</small>
@@ -466,9 +483,12 @@ export function QuickLink({
     p.schemas[0]
   if (!source) return null
   const rules = p.rules
-    .filter((r) => allowed(r, source, existing || { id: '', template: schema.id, kind: schema.kind }, p))
+    .filter((r) =>
+      allowed(r, source, existing || { id: '', template: schema.id, kind: schema.kind }, p),
+    )
     .sort(
-      (a, b) => Number(palettes[key].rules.includes(b.id)) - Number(palettes[key].rules.includes(a.id)),
+      (a, b) =>
+        Number(palettes[key].rules.includes(b.id)) - Number(palettes[key].rules.includes(a.id)),
     )
   const value = rules.find((r) => r.id === rule)?.id || rules[0]?.id
   return (
@@ -499,7 +519,11 @@ export function QuickLink({
             ))}
         </optgroup>
       </select>
-      <select aria-label="Relación rápida" value={value || ''} onChange={(e) => choose(e.target.value)}>
+      <select
+        aria-label="Relación rápida"
+        value={value || ''}
+        onChange={(e) => choose(e.target.value)}
+      >
         {rules.map((r) => (
           <option key={r.id} value={r.id}>
             {r.name}

@@ -64,6 +64,7 @@ function read(root: Row): Project {
       name: row.get('name') as string,
       palette: row.get('palette') as string | undefined,
       treeOrder: row.get('treeOrder') as number | undefined,
+      grid: row.get('grid') as number | undefined,
       parent,
       places,
       links,
@@ -90,7 +91,9 @@ function read(root: Row): Project {
     saved: rows(root, 'saved'),
     relations: rows(root, 'relations'),
   }
-  project.relations = project.relations.filter((r) => itemIds.has(r.source) && itemIds.has(r.target))
+  project.relations = project.relations.filter(
+    (r) => itemIds.has(r.source) && itemIds.has(r.target),
+  )
   const valid = new Set(project.relations.map((r) => r.id))
   // Undoing another entity's creation can leave concurrent references.
   const types = new Set(project.schemas.map((s) => s.id))
@@ -98,11 +101,11 @@ function read(root: Row): Project {
   for (const item of items) if (item.template && !types.has(item.template)) delete item.template
   for (const relation of project.relations) if (!rules.has(relation.type)) relation.type = 'rule0'
   for (const view of project.diagrams) view.links = view.links.filter((l) => valid.has(l.id))
-  if (!root.get('toolkit')) {
+  if (root.get('toolkit') !== 2) {
     const migrated = upgrade(structuredClone(project))
     root.doc!.transact(() => {
       write(root, project, migrated)
-      root.set('toolkit', 1)
+      root.set('toolkit', 2)
     })
     return migrated
   }
@@ -111,7 +114,7 @@ function read(root: Row): Project {
 export async function createRoom(project: Project) {
   const doc = new Y.Doc()
   write(doc.getMap('project'), undefined, project)
-  doc.getMap('project').set('toolkit', 1)
+  doc.getMap('project').set('toolkit', 2)
   const body = Y.encodeStateAsUpdate(doc)
   doc.destroy()
   const result = await fetch('/api/rooms', { method: 'POST', body: new Blob([body.slice()]) })
@@ -146,7 +149,8 @@ export class Room {
     this.cache = new IndexeddbPersistence(`trazo-live-${id}`, this.doc)
     this.provider.awareness.setLocalState({ user, diagram: '', nodes: [] })
     this.provider.on('connection-close', () => {
-      if (this.provider.awareness.getLocalState()) this.publish({ moving: undefined, cursor: undefined })
+      if (this.provider.awareness.getLocalState())
+        this.publish({ moving: undefined, cursor: undefined })
     })
     this.provider.connect()
   }

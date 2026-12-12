@@ -8,6 +8,9 @@ import {
   Position,
   ConnectionMode,
   NodeToolbar,
+  NodeResizer,
+  BaseEdge,
+  type EdgeProps,
   useReactFlow,
   useViewport,
   type NodeProps,
@@ -30,7 +33,16 @@ import {
   Map as MapIcon,
 } from 'lucide-react'
 import { MiniMap } from '@xyflow/react'
-import { type Diagram, type Item, type Project, colors, dimensions as itemSize } from './model'
+import {
+  type Diagram,
+  type Item,
+  type Project,
+  colors,
+  dimensions as itemSize,
+  represented,
+  schemaOf,
+} from './model'
+import { align, autoLayout, geometry } from './layout'
 import { icon, QuickLink } from './Toolbox'
 import { appearance, patternNames } from './catalog'
 import type { ConnectionSpec } from './modeling'
@@ -70,7 +82,12 @@ function Cursors({ room, diagram }: { room: Room; diagram: string }) {
   )
 }
 
-function usePresence(room: Room | undefined, diagram: string, selection: Selection, active: boolean) {
+function usePresence(
+  room: Room | undefined,
+  diagram: string,
+  selection: Selection,
+  active: boolean,
+) {
   const [peers, setPeers] = useState<Peer[]>([])
   const pending = useRef<Partial<Presence>>({})
   const timer = useRef<number | undefined>(undefined)
@@ -139,7 +156,9 @@ const sides = { t: Position.Top, r: Position.Right, b: Position.Bottom, l: Posit
 function Shape({
   data,
   selected,
-}: NodeProps<Node<Item & { controls?: ReactNode; expanded?: boolean }>>) {
+}: NodeProps<
+  Node<Item & { controls?: ReactNode; expanded?: boolean; caption?: string; summary?: string }>
+>) {
   const { kind, color, name, description } = data
   const Icon = Object.hasOwn(icons, data.icon || kind)
     ? icons[data.icon || kind]
@@ -173,12 +192,15 @@ function Shape({
               color={ink}
             />
           )}
+          {data.caption && <small className="node-caption">{data.caption}</small>}
           {data.image ? (
             <img src={data.image} alt={name} draggable={false} />
           ) : (
             <span>{name || 'Sin nombre'}</span>
           )}
-          {data.template === 'entity' && (data.field_entity0 || data.field_entity1) ? (
+          {data.summary ? (
+            <small>{data.summary}</small>
+          ) : data.template === 'entity' && (data.field_entity0 || data.field_entity1) ? (
             <>
               <small>{data.field_entity0}</small>
               <small>{data.field_entity1}</small>
@@ -198,6 +220,28 @@ function Shape({
   )
 }
 const nodeTypes = { shape: Shape }
+function ManualEdge({ sourceX, sourceY, targetX, targetY, data, ...props }: EdgeProps) {
+  const points = data!.points as XYPosition[]
+  const mid = points[Math.floor(points.length / 2)]
+  const path =
+    `M${sourceX} ${sourceY} ` +
+    points.map((pt) => `L${pt.x} ${pt.y}`).join(' ') +
+    ` L${targetX} ${targetY}`
+  return (
+    <BaseEdge
+      id={props.id}
+      path={path}
+      label={props.label}
+      labelX={mid.x}
+      labelY={mid.y - 15}
+      labelStyle={props.labelStyle}
+      style={props.style}
+      markerStart={props.markerStart}
+      markerEnd={props.markerEnd}
+    />
+  )
+}
+const edgeTypes = { manual: ManualEdge }
 export type Selection = { nodes: string[]; edge?: string }
 export type Change = (mutate: (d: Diagram) => void, merge?: string) => void
 export type Tool = string
@@ -253,6 +297,40 @@ export function Canvas({
   const { zoom } = useViewport()
   const area = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState(false)
+  const [arrange, showArrange] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [layoutRevision, requestFit] = useState(0)
+  const [bend, setBend] = useState('')
+  const [resize, setResize] = useState<{
+    id: string
+    width: number
+    height: number
+    x: number
+    y: number
+  }>()
+  const live = useRef({ diagram, project, change })
+  live.current = { diagram, project, change }
+  async function layout(direction: string) {
+    const key = geometry(project, diagram)
+    setBusy(true)
+    try {
+      const apply = await autoLayout(project, diagram, direction)
+      if (!area.current) return
+      if (key !== geometry(live.current.project, live.current.diagram))
+        return alert('El lienzo cambió. Volvé a organizarlo.')
+      live.current.change(apply)
+      manual.current = false
+      localStorage.removeItem(viewportKey)
+      requestFit((n) => n + 1)
+      showArrange(false)
+    } catch {
+      alert('No se pudo calcular la distribución.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const selectedPlaces = diagram.places.filter((n) => selection.nodes.includes(n.id))
+  const selectedLink = diagram.links.find((l) => l.id === selection.edge)
   const [quick, setQuick] = useState('')
   const [source, start] = useState('')
   const rule = project.rules.find((r) => 'rel:' + r.id === tool)
@@ -273,8 +351,38 @@ export function Canvas({
   }
   const byId = new Map(items.map((i) => [i.id, i]))
   const previews = new Set<string>()
-  const nodes = diagram.places.map(({ id, x, y, expanded }) => {
-    const data = byId.get(id)!
+  const nodes = diagram.places.map((original) => {
+    const place = resize?.id === original.id ? { ...original, ...resize } : original
+    const { id, x, y, expanded } = place
+    const data = represented(byId.get(id)!, place)
+    const schema = schemaOf(project, data)
+    const style =
+      place.representation ||
+      (diagram.palette?.startsWith('c4')
+        ? 'C4'
+        : diagram.palette === 'archimate'
+          ? 'ArchiMate'
+          : 'Modelo')
+    const rich = style !== 'Modelo'
+    const caption = rich
+      ? `${style === 'C4' ? '[' : '«'}${schema.stereotype || schema.name}${style === 'C4' ? ']' : '»'}`
+      : schema.stereotype
+        ? `«${schema.stereotype}»`
+        : ''
+    const summary =
+      style === 'Ejecutiva'
+        ? [
+            data.owner || 'Sin responsable',
+            data.status || 'Borrador',
+            data.field_ea_application_critical,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : style === 'C4'
+          ? data[`field_ea_${schema.id}_platform`] || data.description
+          : ''
+    if (rich && !data.height) data.height = 110
+    if (rich && data.kind !== 'actor') data.kind = 'entity'
     const child = internal(project, data)
     const preview = expanded && child
     if (preview) previews.add(id)
@@ -324,12 +432,52 @@ export function Canvas({
     const other = owner || peers.find((p) => p.nodes.includes(id))
     return {
       id,
-      data: controls ? { ...data, controls, expanded: !!preview } : data,
+      data: {
+        ...data,
+        caption,
+        summary,
+        controls: (
+          <>
+            {controls}
+            {selection.nodes.includes(id) &&
+              !place.locked &&
+              !preview &&
+              tool === 'move' &&
+              !owner && (
+                <NodeResizer
+                  minWidth={60}
+                  minHeight={32}
+                  maxWidth={1500}
+                  maxHeight={1500}
+                  color="#7462e8"
+                  onResize={(_, rect) => setResize({ id, ...rect })}
+                  onResizeEnd={(_, { x, y, width, height }) => {
+                    const off = offsets.get(id)
+                    setResize(undefined)
+                    change((v) => {
+                      const n = v.places.find((t) => t.id === id)
+                      if (n)
+                        Object.assign(n, {
+                          x: x - (off?.x || 0),
+                          y: y - (off?.y || 0),
+                          width,
+                          height,
+                        })
+                    })
+                  }}
+                />
+              )}
+          </>
+        ),
+        expanded: !!preview,
+      },
       position: { x: preview ? x + (itemSize(data)[0] - width) / 2 : x, y },
-      zIndex: ['boundary', 'lane', 'pool', 'fragment', 'composite'].includes(data.template || '')
-        ? -1
-        : 0,
-      draggable: tool === 'move' && !owner,
+      zIndex:
+        place.layer ??
+        (['boundary', 'lane', 'pool', 'fragment', 'composite'].includes(data.template || '')
+          ? -1
+          : 0),
+      draggable: tool === 'move' && !owner && !place.locked,
       style: other
         ? {
             outline: `2px ${owner ? 'solid' : 'dashed'} ${other.user.color}`,
@@ -358,7 +506,8 @@ export function Canvas({
     const shape = appearance(e.semantic)
     return {
       ...e,
-      type: 'smoothstep',
+      type: e.bends ? 'manual' : 'smoothstep',
+      data: e.bends ? { points: JSON.parse(e.bends) } : undefined,
       selected,
       markerStart: shape.start ? marker + shape.start : undefined,
       markerEnd: shape.end ? marker + shape.end : undefined,
@@ -375,10 +524,21 @@ export function Canvas({
   function fit() {
     const box = area.current
     if (!box || !nodes.length) return
-    const bounds = flow.getNodesBounds(nodes)
+    const x = Math.min(...nodes.map((n) => n.position.x)),
+      y = Math.min(...nodes.map((n) => n.position.y))
+    const bounds = {
+      x,
+      y,
+      width: Math.max(...nodes.map((n) => n.position.x + n.width)) - x,
+      height: Math.max(...nodes.map((n) => n.position.y + n.height)) - y,
+    }
     const z = Math.max(
       0.1,
-      Math.min(1.15, (box.clientWidth - 64) / bounds.width, (box.clientHeight - 144) / bounds.height),
+      Math.min(
+        1.15,
+        (box.clientWidth - 64) / bounds.width,
+        (box.clientHeight - 144) / bounds.height,
+      ),
     )
     flow.setViewport({
       zoom: z,
@@ -394,7 +554,7 @@ export function Canvas({
     if (manual.current) return
     const frame = requestAnimationFrame(() => fitNow.current())
     return () => cancelAnimationFrame(frame)
-  }, [previewKey])
+  }, [previewKey, layoutRevision])
   const dimensions = useRef({ w: 0, h: 0 })
   function remember() {
     const { w, h } = dimensions.current
@@ -450,6 +610,8 @@ export function Canvas({
     observer.observe(area.current!)
     const cancel = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setBend('')
+        showArrange(false)
         setQuick('')
         setTool('move')
         setMore(false)
@@ -470,11 +632,15 @@ export function Canvas({
       input.onchange = () => {
         const file = input.files?.[0]
         if (!file) return
-        if (file.size > 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type))
+        if (
+          file.size > 1024 * 1024 ||
+          !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)
+        )
           return alert('Elegí un PNG, JPEG o WebP de hasta 1 MB.')
         const reader = new FileReader()
         reader.onload = () => {
-          if (area.current) latestAdd.current(kind, point, undefined, undefined, String(reader.result))
+          if (area.current)
+            latestAdd.current(kind, point, undefined, undefined, String(reader.result))
         }
         reader.readAsDataURL(file)
       }
@@ -556,6 +722,9 @@ export function Canvas({
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        snapToGrid={!!diagram.grid}
+        snapGrid={[diagram.grid || 1, diagram.grid || 1]}
         zoomOnDoubleClick={false}
         onNodeDoubleClick={(e, node) => {
           if (tool !== 'move' || (e.target as Element).closest('button')) return
@@ -573,6 +742,17 @@ export function Canvas({
         nodesConnectable={tool === 'move' || !!rule}
         elementsSelectable={tool === 'move'}
         onPaneClick={(e) => {
+          showArrange(false)
+          if (bend) {
+            const point = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+            change((v) => {
+              const l = v.links.find((t) => t.id === bend)
+              if (l) l.bends = JSON.stringify([...JSON.parse(l.bends || '[]'), point])
+            })
+            setBend('')
+            select({ nodes: [], edge: bend })
+            return
+          }
           setQuick('')
           setMore(false)
           if (rule) {
@@ -653,7 +833,7 @@ export function Canvas({
           setTool('move')
         }}
       >
-        <Background gap={22} size={1.2} color="#cbd1df" />
+        <Background gap={diagram.grid || 22} size={1.2} color="#cbd1df" />
         {active &&
           tool === 'move' &&
           selection.nodes.length === 1 &&
@@ -679,6 +859,154 @@ export function Canvas({
           />
         )}
       </ReactFlow>
+      <div className="canvas-layout">
+        <button title="Organizar lienzo" onClick={() => showArrange(!arrange)}>
+          {busy ? 'Calculando…' : bend ? 'Elegí un punto · Esc' : 'Organizar ▾'}
+        </button>
+        {arrange && (
+          <div className="layout-menu">
+            <label>
+              Cuadrícula{' '}
+              <select
+                aria-label="Cuadrícula"
+                value={diagram.grid || 0}
+                onChange={(e) =>
+                  change((v) => {
+                    v.grid = Number(e.target.value)
+                  })
+                }
+              >
+                <option value="0">Libre</option>
+                {[8, 16, 24, 32].map((n) => (
+                  <option key={n} value={n}>
+                    {n} px
+                  </option>
+                ))}
+              </select>
+            </label>
+            <strong>Distribución automática</strong>
+            <div>
+              <button disabled={busy || !nodes.length} onClick={() => layout('RIGHT')}>
+                Horizontal
+              </button>
+              <button disabled={busy || !nodes.length} onClick={() => layout('DOWN')}>
+                Vertical
+              </button>
+            </div>
+            <strong>Selección · {selectedPlaces.length}</strong>
+            <div>
+              {[
+                'Izquierda',
+                'Derecha',
+                'Arriba',
+                'Abajo',
+                'Centrar X',
+                'Centrar Y',
+                'Distribuir horizontal',
+                'Distribuir vertical',
+              ].map((mode) => (
+                <button
+                  key={mode}
+                  disabled={
+                    selectedPlaces.filter((n) => !n.locked).length <
+                    (mode.startsWith('Distribuir') ? 3 : 2)
+                  }
+                  onClick={() => change((v) => align(project, v, selection.nodes, mode))}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+            {selectedPlaces.length > 0 && (
+              <>
+                <label>
+                  Vista{' '}
+                  <select
+                    aria-label="Representación local"
+                    value={selectedPlaces[0].representation || ''}
+                    onChange={(e) =>
+                      change((v) => {
+                        for (const n of v.places)
+                          if (selection.nodes.includes(n.id)) n.representation = e.target.value
+                      })
+                    }
+                  >
+                    <option value="">Automática</option>
+                    {['Modelo', 'Ejecutiva', 'ArchiMate', 'C4'].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+                <div>
+                  {colors.map(([c], idx) => (
+                    <button
+                      key={c}
+                      title={'Color de vista ' + (idx + 1)}
+                      style={{ background: c, width: 24 }}
+                      onClick={() =>
+                        change((v) => {
+                          for (const n of v.places)
+                            if (selection.nodes.includes(n.id)) n.color = idx
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+                <div>
+                  {['Bloquear', 'Desbloquear', 'Al frente', 'Al fondo', 'Restablecer vista'].map(
+                    (action) => (
+                      <button
+                        key={action}
+                        onClick={() =>
+                          change((v) => {
+                            const z = v.places.map((n) => n.layer || 0)
+                            for (const n of v.places)
+                              if (selection.nodes.includes(n.id)) {
+                                if (action === 'Al frente') n.layer = Math.max(...z) + 1
+                                else if (action === 'Al fondo') n.layer = Math.min(...z) - 1
+                                else if (action === 'Restablecer vista') {
+                                  delete n.layer
+                                  delete n.color
+                                  delete n.width
+                                  delete n.height
+                                  delete n.representation
+                                  delete n.locked
+                                } else n.locked = action === 'Bloquear'
+                              }
+                          })
+                        }
+                      >
+                        {action}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </>
+            )}
+            {selectedLink && (
+              <div>
+                <button
+                  onClick={() => {
+                    setBend(selectedLink.id)
+                    showArrange(false)
+                  }}
+                >
+                  Agregar punto
+                </button>
+                <button
+                  onClick={() =>
+                    change((v) => {
+                      delete v.links.find((t) => t.id === selectedLink.id)!.bends
+                    })
+                  }
+                >
+                  Ruta automática
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
       {quick && selection.nodes.includes(quick) && (
         <QuickLink
           p={project}
@@ -689,7 +1017,10 @@ export function Canvas({
             const n = nodes.find((n) => n.id === quick)
             if (!n) return
             const [w, h] = itemSize(project.schemas.find((s) => s.id === key)!)
-            const point = { x: n.position.x + n.width + 100 + w / 2, y: n.position.y + n.height / 2 }
+            const point = {
+              x: n.position.x + n.width + 100 + w / 2,
+              y: n.position.y + n.height / 2,
+            }
             while (
               nodes.some(
                 (o) =>
@@ -701,7 +1032,9 @@ export function Canvas({
             add(key, point, id, { source: quick, type })
             if (!id) {
               manual.current = true
-              flow.setCenter(point.x, point.y, { zoom: flow.getZoom(), duration: 180 }).then(remember)
+              flow
+                .setCenter(point.x, point.y, { zoom: flow.getZoom(), duration: 180 })
+                .then(remember)
             }
             setQuick('')
           }}

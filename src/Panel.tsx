@@ -15,7 +15,20 @@ import {
   shapes,
   createItem,
 } from './model'
-import { allowed, erase, impact, insertRelated, issues, label, relate, showLinks } from './graph'
+import {
+  allowed,
+  erase,
+  impact,
+  insertRelated,
+  issues,
+  label,
+  relate,
+  showLinks,
+  fieldsOf,
+  lineage,
+} from './graph'
+import { Architecture } from './Architecture'
+import { enterpriseFields } from './catalog'
 import { Reports, exportSheet, Versions } from './Reports'
 import { ImportRows, Scenario } from './Exchange'
 import { Discussion } from './History'
@@ -25,6 +38,7 @@ import { hierarchy } from './hierarchy'
 
 export const sections = [
   'Modelo',
+  'Arquitectura',
   'Especificaciones',
   'Trazabilidad',
   'Matriz',
@@ -63,7 +77,8 @@ export function types(p: Project, all = true) {
   )
 }
 function control(f: Field, value: string, set: (s: string) => void) {
-  if (f.type === 'Área de texto') return <textarea value={value} onChange={(e) => set(e.target.value)} />
+  if (f.type === 'Área de texto')
+    return <textarea value={value} onChange={(e) => set(e.target.value)} />
   if (f.type === 'Lista' || f.type === 'Sí / No')
     return (
       <select value={value} onChange={(e) => set(e.target.value)}>
@@ -100,13 +115,19 @@ export function Properties({
     <div className="fields">
       <label>
         Estado
-        <select value={i.status || statuses[0]} onChange={(e) => update({ status: e.target.value })}>
+        <select
+          value={i.status || statuses[0]}
+          onChange={(e) => update({ status: e.target.value })}
+        >
           {options(statuses)}
         </select>
       </label>
       <label>
         Prioridad
-        <select value={i.priority || 'Media'} onChange={(e) => update({ priority: e.target.value })}>
+        <select
+          value={i.priority || 'Media'}
+          onChange={(e) => update({ priority: e.target.value })}
+        >
           {options(priorities)}
         </select>
       </label>
@@ -157,18 +178,16 @@ export function Properties({
           Abrir referencia ↗
         </a>
       )}
-      {p.fields
-        .filter((f) => f.schema === typeOf(i))
-        .map((f) => {
-          const key = `field_${f.id}` as const
-          return (
-            <label key={f.id}>
-              {f.name}
-              {f.required ? ' *' : ''}
-              {control(f, i[key] || '', (v) => update({ [key]: v }, key))}
-            </label>
-          )
-        })}
+      {fieldsOf(p, i).map((f) => {
+        const key = `field_${f.id}` as const
+        return (
+          <label key={f.id}>
+            {f.name}
+            {f.required ? ' *' : ''}
+            {control(f, i[key] || '', (v) => update({ [key]: v }, key))}
+          </label>
+        )
+      })}
     </div>
   )
 }
@@ -217,8 +236,24 @@ function SavedFilters({
     </>
   )
 }
-function Specifications({ project: p, selected: i, choose, go, open, diagram, edit, author }: Props) {
-  const [filter, set] = useState({ text: '', type: '', status: '', priority: '', folder: '', issue: '' })
+function Specifications({
+  project: p,
+  selected: i,
+  choose,
+  go,
+  open,
+  diagram,
+  edit,
+  author,
+}: Props) {
+  const [filter, set] = useState({
+    text: '',
+    type: '',
+    status: '',
+    priority: '',
+    folder: '',
+    issue: '',
+  })
   const [schema, setSchema] = useState('requirement')
   const [name, setName] = useState('')
   const [checked, check] = useState<string[]>([])
@@ -298,7 +333,10 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
           <option value="">Todos los estados</option>
           {options(statuses)}
         </select>
-        <select value={filter.priority} onChange={(e) => set({ ...filter, priority: e.target.value })}>
+        <select
+          value={filter.priority}
+          onChange={(e) => set({ ...filter, priority: e.target.value })}
+        >
           <option value="">Prioridad</option>
           {options(priorities)}
         </select>
@@ -402,7 +440,9 @@ function Specifications({ project: p, selected: i, choose, go, open, diagram, ed
                       type="checkbox"
                       checked={checked.includes(x.id)}
                       onChange={(e) =>
-                        check(e.target.checked ? [...checked, x.id] : checked.filter((k) => k !== x.id))
+                        check(
+                          e.target.checked ? [...checked, x.id] : checked.filter((k) => k !== x.id),
+                        )
                       }
                     />
                   </td>
@@ -971,6 +1011,39 @@ function Templates({ project: p, edit, go }: Props) {
           fichas del tipo.
         </p>
         <ToolSettings key={s.id} p={p} s={s} edit={edit} />
+        <div className="bar">
+          <label>
+            Hereda de{' '}
+            <select
+              value={s.base || ''}
+              onChange={(e) =>
+                edit((a) => {
+                  a.schemas.find((t) => t.id === s.id)!.base = e.target.value
+                })
+              }
+            >
+              <option value="">Sin herencia</option>
+              {p.schemas
+                .filter((t) => !lineage(p, t.id).has(s.id))
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Estereotipo
+            <input
+              value={s.stereotype || ''}
+              onChange={(e) =>
+                edit((a) => {
+                  a.schemas.find((t) => t.id === s.id)!.stereotype = e.target.value
+                }, s.id + 'stereotype')
+              }
+            />
+          </label>
+        </div>
         <h3>Campos personalizados</h3>
         {p.fields
           .filter((f) => f.schema === s.id)
@@ -997,6 +1070,7 @@ function Templates({ project: p, edit, go }: Props) {
               </label>
               <button
                 title="Eliminar campo"
+                disabled={enterpriseFields.some((field) => field.id === f.id)}
                 onClick={() => {
                   if (confirm('¿Quitar este campo de las fichas?'))
                     edit((a) => {
@@ -1031,7 +1105,11 @@ function Templates({ project: p, edit, go }: Props) {
         <h2>Relaciones permitidas</h2>
         <label>
           Nombre
-          <input value={rule} placeholder="Ej. Especifica" onChange={(e) => setRule(e.target.value)} />
+          <input
+            value={rule}
+            placeholder="Ej. Especifica"
+            onChange={(e) => setRule(e.target.value)}
+          />
         </label>
         <label>
           Origen
@@ -1055,7 +1133,38 @@ function Templates({ project: p, edit, go }: Props) {
         >
           Crear relación personalizada
         </button>
-        <p>{p.rules.map((r) => r.name).join(' · ')}</p>
+        <h3>Cardinalidad por origen</h3>
+        <p>
+          El mínimo se revisa en calidad. El máximo limita los destinos al conectar. Cero máximo
+          indica sin límite.
+        </p>
+        <details>
+          <summary>Configurar relaciones ({p.rules.length})</summary>
+          {p.rules.map((r) => (
+            <div className="bar" key={r.id}>
+              <span>{r.name}</span>
+              {(['min', 'max'] as const).map((k) => (
+                <label key={k}>
+                  {k === 'min' ? 'Mín.' : 'Máx.'}
+                  <input
+                    style={{ width: 75 }}
+                    type="number"
+                    min={0}
+                    value={r[k] || 0}
+                    onChange={(e) =>
+                      edit((a) => {
+                        a.rules.find((t) => t.id === r.id)![k] = Math.max(
+                          0,
+                          Math.floor(Number(e.target.value)),
+                        )
+                      })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          ))}
+        </details>
         <button onClick={() => go('Reportes')}>
           Plantillas de documentos <ArrowRight />
         </button>
@@ -1110,6 +1219,7 @@ function Indicators({ project: p, choose, go }: Props) {
 export function Panel(props: Props) {
   const views: Record<Section, ReactNode> = {
     Modelo: null,
+    Arquitectura: <Architecture {...props} />,
     Especificaciones: <Specifications {...props} />,
     Trazabilidad: <Trace {...props} />,
     Matriz: <Matrix {...props} />,

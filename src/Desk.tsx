@@ -44,6 +44,7 @@ const diagramId = (id: string) => id.slice(8)
 const side = ['Explorador', 'Propiedades', 'Herramientas', 'Historial', 'Comentarios']
 const presets = [
   'Modelado',
+  'Arquitectura empresarial',
   'Trazabilidad',
   'Análisis funcional',
   'Documentación',
@@ -113,8 +114,9 @@ function float(api: DockviewApi, panel: IDockviewPanel) {
 }
 function dock(api: DockviewApi, panel: IDockviewPanel) {
   const group =
-    api.groups.find((g) => g.api.location.type === 'grid' && g.panels.some((p) => isDiagram(p.id))) ||
-    api.groups.find((g) => g.api.location.type === 'grid')
+    api.groups.find(
+      (g) => g.api.location.type === 'grid' && g.panels.some((p) => isDiagram(p.id)),
+    ) || api.groups.find((g) => g.api.location.type === 'grid')
   panel.api.moveTo({
     group,
     position: group
@@ -300,19 +302,22 @@ export function Desk(props: Props) {
     api.clear()
     const id = canvasId(latest.current.active)
     const first =
-      name === 'Documentación'
-        ? 'Reportes'
-        : name === 'Gestión'
-          ? 'Indicadores'
-          : name === 'Análisis funcional' || name === 'Testing'
-            ? 'Especificaciones'
-            : id
+      name === 'Arquitectura empresarial'
+        ? 'Arquitectura'
+        : name === 'Documentación'
+          ? 'Reportes'
+          : name === 'Gestión'
+            ? 'Indicadores'
+            : name === 'Análisis funcional' || name === 'Testing'
+              ? 'Especificaciones'
+              : id
     const main = add(api, first)
     const wide = innerWidth >= 1000
     if (name === 'Modelado' || name === 'Trazabilidad') {
       if (innerWidth >= 740)
         add(api, 'Explorador', 'left', first, Math.min(264, Math.round(innerWidth * 0.185)))
-      if (wide) add(api, 'Propiedades', 'right', first, Math.min(315, Math.round(innerWidth * 0.21)))
+      if (wide)
+        add(api, 'Propiedades', 'right', first, Math.min(315, Math.round(innerWidth * 0.21)))
       if (name === 'Modelado' && wide && innerHeight >= 690)
         add(api, 'Herramientas', 'below', 'Explorador', Math.round(innerHeight * 0.43))
       if (name === 'Trazabilidad') {
@@ -345,7 +350,8 @@ export function Desk(props: Props) {
     busy.current = true
     try {
       api.fromJSON(state.layout)
-      if (latest.current.diagrams.some((d) => d.id === state.diagram)) working.current = state.diagram
+      if (latest.current.diagrams.some((d) => d.id === state.diagram))
+        working.current = state.diagram
       sync(api)
       if (!api.panels.length) {
         preset(api, 'Modelado')
@@ -392,7 +398,8 @@ export function Desk(props: Props) {
       if (e.altKey && e.shiftKey) {
         if (e.code === 'KeyV') setMenu((v) => !v)
         else if (e.code === 'KeyM' && api.activePanel) maximize(api.activePanel)
-        else if (e.code === 'KeyF' && api.activePanel && !lockedRef.current) float(api, api.activePanel)
+        else if (e.code === 'KeyF' && api.activePanel && !lockedRef.current)
+          float(api, api.activePanel)
         else if (e.code === 'KeyR') preset(api, 'Modelado')
         else return
         e.preventDefault()
@@ -497,7 +504,10 @@ export function Desk(props: Props) {
                 onClick={() => {
                   const name = prompt('Nombre de la distribución')?.trim()
                   if (!name) return
-                  const next = [...named.filter((n) => n.name !== name), { name, state: snapshot(api) }]
+                  const next = [
+                    ...named.filter((n) => n.name !== name),
+                    { name, state: snapshot(api) },
+                  ]
                   store(storage + ':named', next)
                   saveNamed(next)
                 }}

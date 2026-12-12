@@ -4,6 +4,7 @@ import { FileDown, Plus, Printer, Save } from 'lucide-react'
 import {
   colors,
   dimensions,
+  represented,
   uid,
   type Project,
   type Item,
@@ -15,7 +16,7 @@ import {
 } from './model'
 import type { Props } from './Panel'
 import { History } from './History'
-import { issues, label } from './graph'
+import { issues, label, fieldsOf } from './graph'
 import { appearance } from './catalog'
 import { Tips, routes } from './Notation'
 
@@ -63,10 +64,21 @@ async function png(svg: SVGSVGElement) {
     URL.revokeObjectURL(url)
   }
 }
-export function Drawing({ p, d, instance = 'report' }: { p: Project; d: Diagram; instance?: string }) {
+export function Drawing({
+  p,
+  d,
+  instance = 'report',
+}: {
+  p: Project
+  d: Diagram
+  instance?: string
+}) {
   if (!d.places.length) return null
   const boxes = d.places.map((n) => {
-    const item = p.items.find((i) => i.id === n.id)!
+    const item = represented(
+      p.items.find((i) => i.id === n.id)!,
+      n,
+    )
     const [w, h] = dimensions(item)
     return { ...n, item, w, h, cx: n.x + w / 2, cy: n.y + h / 2 }
   })
@@ -98,6 +110,7 @@ export function Drawing({ p, d, instance = 'report' }: { p: Project; d: Diagram;
           [tx, ty] = point(l.target, l.targetHandle)
         const relation = p.relations.find((r) => r.id === l.id)!
         const style = appearance(relation.type)
+        const bends: { x: number; y: number }[] = l.bends ? JSON.parse(l.bends) : []
         const side = l.sourceHandle === l.targetHandle ? l.sourceHandle : ''
         const mx =
           side === 'l' ? Math.min(x, tx) - 38 : side === 'r' ? Math.max(x, tx) + 38 : (x + tx) / 2
@@ -107,7 +120,7 @@ export function Drawing({ p, d, instance = 'report' }: { p: Project; d: Diagram;
           <g key={l.id}>
             <path
               fill="none"
-              d={`M${x},${y} ${!side ? '' : side === 'l' || side === 'r' ? `H${mx}V${ty}` : `V${my}H${tx}`} L${tx},${ty}`}
+              d={`M${x},${y} ${bends.length ? bends.map((b) => `L${b.x},${b.y}`).join(' ') : !side ? '' : side === 'l' || side === 'r' ? `H${mx}V${ty}` : `V${my}H${tx}`} L${tx},${ty}`}
               strokeWidth={2}
               stroke="#586379"
               strokeDasharray={style.dash ? '7 5' : undefined}
@@ -196,7 +209,9 @@ export function Reports({ project: p, diagram, edit }: Props) {
       heading: part.name,
       items: p.items.filter(
         (i) =>
-          (!q.type || typeOf(i) === q.type) && within(i, q.folder) && (!q.single || q.single === i.id),
+          (!q.type || typeOf(i) === q.type) &&
+          within(i, q.folder) &&
+          (!q.single || q.single === i.id),
       ),
     }
   })
@@ -210,7 +225,7 @@ export function Reports({ project: p, diagram, edit }: Props) {
   function render(text: string, i?: Item) {
     const data: Record<string, string> = { ...common }
     if (i) {
-      const fields = p.fields.filter((f) => f.schema === typeOf(i))
+      const fields = fieldsOf(p, i)
       for (const field of fields) data['campo:' + field.name] = i[`field_${field.id}`] || ''
       Object.assign(data, {
         codigo: i.code,
@@ -239,7 +254,10 @@ export function Reports({ project: p, diagram, edit }: Props) {
       })
     }
     return text
-      .replace(/\{\{fragmento:([^{}]+)\}\}/g, (_, id) => fragments.find((f) => f.id === id)?.data || '')
+      .replace(
+        /\{\{fragmento:([^{}]+)\}\}/g,
+        (_, id) => fragments.find((f) => f.id === id)?.data || '',
+      )
       .replace(/\{\{#([^{}]+)\}\}([\s\S]*?)\{\{\/\1\}\}/g, (_, key, block) =>
         Object.hasOwn(data, key) && data[key] ? block : '',
       )
@@ -254,7 +272,10 @@ export function Reports({ project: p, diagram, edit }: Props) {
     intro = render(report.intro),
     footer = render(report.footer)
   const entries = parts.length
-    ? groups.flatMap((g, n) => [`${n + 1}. ${g.heading}`, ...g.items.map((i) => render(report.body, i))])
+    ? groups.flatMap((g, n) => [
+        `${n + 1}. ${g.heading}`,
+        ...g.items.map((i) => render(report.body, i)),
+      ])
     : list.map((i) => render(report.body, i))
   async function word() {
     warn('')
@@ -454,7 +475,8 @@ export function Reports({ project: p, diagram, edit }: Props) {
             <button
               onClick={() => {
                 const name = prompt('Nombre de fragmento')?.trim()
-                if (name) edit((a) => a.saved.push({ id: uid(), name, category: 'fragment', data: '' }))
+                if (name)
+                  edit((a) => a.saved.push({ id: uid(), name, category: 'fragment', data: '' }))
               }}
             >
               <Plus />
@@ -604,6 +626,7 @@ export function Versions({ project: p, edit }: Props) {
   const changes: string[][] = []
   if (base) {
     if (base.name !== p.name) changes.push(['Proyecto', base.name, 'Modificado', p.name])
+    const includesEA = current?.id && base.saved.some((s) => s.category === 'ea.snapshot')
     for (const table of [
       'items',
       'diagrams',
@@ -613,8 +636,14 @@ export function Versions({ project: p, edit }: Props) {
       'fields',
       'reports',
       'rules',
+      'saved',
     ] as const) {
-      const rows = [...base[table], ...p[table]]
+      if (table === 'saved' && !includesEA) continue
+      const rows = [...base[table], ...p[table]].filter(
+        (r) =>
+          table !== 'saved' ||
+          ('category' in r && r.category?.startsWith('ea.') && r.category !== 'ea.snapshot'),
+      )
       for (const key of new Set(rows.map((x) => x.id))) {
         const old = base[table].find((x) => x.id === key)
         const now = p[table].find((x) => x.id === key)
@@ -635,8 +664,8 @@ export function Versions({ project: p, edit }: Props) {
       <h2>Líneas base</h2>
       <History p={p} />
       <p>
-        Guardá una referencia del modelo para comparar cambios posteriores. Restaurar también afecta a
-        quienes editan esta sala.
+        Guardá una referencia del modelo para comparar cambios posteriores. Restaurar también afecta
+        a quienes editan esta sala.
       </p>
       <div className="bar">
         <button
@@ -650,7 +679,13 @@ export function Versions({ project: p, edit }: Props) {
                 id,
                 name,
                 category: 'baseline',
-                data: JSON.stringify({ ...p, saved: [] }),
+                data: JSON.stringify({
+                  ...p,
+                  saved: [
+                    ...p.saved.filter((s) => s.category.startsWith('ea.')),
+                    { id: uid(), category: 'ea.snapshot', name: 'Arquitectura', data: '' },
+                  ],
+                }),
               }),
             )
             set(id)
@@ -679,7 +714,17 @@ export function Versions({ project: p, edit }: Props) {
               className="danger"
               onClick={() => {
                 if (confirm('¿Restaurar el modelo completo a esta versión?'))
-                  edit((a) => Object.assign(a, base, { id: p.id, saved: a.saved }))
+                  edit((a) => {
+                    const saved = base!.saved.some((s) => s.category === 'ea.snapshot')
+                      ? [
+                          ...a.saved.filter((s) => !s.category.startsWith('ea.')),
+                          ...base!.saved.filter(
+                            (s) => s.category.startsWith('ea.') && s.category !== 'ea.snapshot',
+                          ),
+                        ]
+                      : a.saved
+                    Object.assign(a, base, { id: p.id, saved })
+                  })
               }}
             >
               Restaurar modelo

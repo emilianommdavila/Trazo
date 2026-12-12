@@ -38,6 +38,18 @@ export function record(before: Project, after: Project, author: string, group: s
   const lines: string[] = []
   const ids = new Set<string>()
   if (before.name !== after.name) lines.push(`Proyecto: ${before.name} → ${after.name}`)
+  if (before.saved !== after.saved) {
+    const old = new Map(
+      before.saved.filter((s) => s.category.startsWith('ea.')).map((s) => [s.id, s]),
+    )
+    for (const row of after.saved) {
+      if (!row.category.startsWith('ea.')) continue
+      if (old.get(row.id) !== row)
+        lines.push(`Arquitectura · ${row.name} · ${old.has(row.id) ? 'Actualización' : 'Creación'}`)
+      old.delete(row.id)
+    }
+    for (const row of old.values()) lines.push(`Arquitectura · ${row.name} · Eliminación`)
+  }
   for (const key of Object.keys(groups) as (keyof typeof groups)[]) {
     if (before[key] === after[key]) continue
     const old = new Map(before[key].map((x) => [x.id, x] as const))
@@ -119,7 +131,17 @@ export function History({ p, i }: { p: Project; i?: Item }) {
     </details>
   )
 }
-export function Discussion({ p, i, edit, author }: { p: Project; i: Item; edit: Edit; author: string }) {
+export function Discussion({
+  p,
+  i,
+  edit,
+  author,
+}: {
+  p: Project
+  i: Item
+  edit: Edit
+  author: string
+}) {
   const [text, set] = useState('')
   const category = 'comment:' + i.id
   return (

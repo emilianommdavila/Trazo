@@ -1,6 +1,7 @@
 import { get, getMany, setMany, delMany } from 'idb-keyval'
 import { normalizeTree } from './hierarchy'
-import { extraSchemas, extraRules } from './catalog'
+import { decode } from './scenario'
+import { extraSchemas, extraRules, enterpriseFields } from './catalog'
 import {
   Circle,
   RectangleHorizontal,
@@ -55,7 +56,18 @@ export type Item = {
   subprocess?: boolean
   [key: `field_${string}`]: string | undefined
 }
-export type Place = { id: string; x: number; y: number; expanded?: boolean }
+export type Place = {
+  id: string
+  x: number
+  y: number
+  expanded?: boolean
+  width?: number
+  height?: number
+  color?: number
+  locked?: boolean
+  representation?: string
+  layer?: number
+}
 export type Link = {
   id: string
   source: string
@@ -63,11 +75,14 @@ export type Link = {
   sourceHandle: string
   targetHandle: string
   label: string
+  bends?: string
 }
 export type Folder = { id: string; name: string; parent: string; treeOrder?: number }
-export type Diagram = Folder & { places: Place[]; links: Link[]; palette?: string }
+export type Diagram = Folder & { places: Place[]; links: Link[]; palette?: string; grid?: number }
 export type Relation = Pick<Link, 'id' | 'source' | 'target' | 'label'> & { type: string }
 export type Schema = {
+  base?: string
+  stereotype?: string
   id: string
   name: string
   prefix: string
@@ -92,7 +107,14 @@ export type Field = {
   options: string
   required: boolean
 }
-export type Rule = { id: string; name: string; from: string; to: string }
+export type Rule = {
+  id: string
+  name: string
+  from: string
+  to: string
+  min?: number
+  max?: number
+}
 export type FormDoc = {
   id: string
   name: string
@@ -147,7 +169,7 @@ export function defaults() {
     { id: 'component', name: 'Componente', prefix: 'CMP', kind: 'entity', color: 1 },
     ...extraSchemas.map((s) => ({ ...s })),
   ]
-  const fields: Field[] = []
+  const fields: Field[] = enterpriseFields.map((f) => ({ ...f }))
   for (const [schema, names] of Object.entries({
     requirement: ['Criterios de aceptación'],
     story: ['Criterios de aceptación'],
@@ -219,13 +241,16 @@ export function upgrade(p: Project) {
     rules = new Set(p.rules.map((r) => r.id))
   for (const s of extraSchemas) if (!types.has(s.id)) p.schemas.push({ ...s })
   for (const r of extraRules) if (!rules.has(r.id)) p.rules.push({ ...r })
+  const fieldIds = new Set(p.fields.map((f) => f.id))
+  for (const f of enterpriseFields) if (!fieldIds.has(f.id)) p.fields.push({ ...f })
   const used = new Set<string>()
   const ordered = p.items.every((i) => !i.code)
     ? p.items
     : [...p.items].sort((a, b) => a.id.localeCompare(b.id))
   for (const i of ordered) {
     if (i.folder === undefined) {
-      i.folder = p.diagrams.find((v) => v.parent && v.places.some((n) => n.id === i.id))?.parent || ''
+      i.folder =
+        p.diagrams.find((v) => v.parent && v.places.some((n) => n.id === i.id))?.parent || ''
     }
     if (!i.code) i.code = nextCode(p, schemaOf(p, i).prefix)
     if (used.has(i.code)) i.code += '-' + i.id
@@ -257,6 +282,14 @@ export function size(kind: Kind) {
 export function dimensions(s: Pick<Item, 'kind' | 'width' | 'height'>) {
   const [w, h] = size(s.kind)
   return [s.width || w, s.height || h]
+}
+export function represented(item: Item, place: Place): Item {
+  return {
+    ...item,
+    width: place.width ?? item.width,
+    height: place.height ?? item.height,
+    color: place.color ?? item.color,
+  }
 }
 export function createItem(p: Project, s: Schema, folder: string, name = s.name, id = uid()) {
   const item: Item = {
@@ -416,7 +449,8 @@ export function importProject(raw: string) {
       throw Error()
     for (const n of [i.width, i.height])
       if (n !== undefined && (!Number.isFinite(n) || n < 1 || n > 1500)) throw Error()
-    if (!Object.hasOwn(shapes, i.kind) || !Number.isInteger(i.color) || !colors[i.color]) throw Error()
+    if (!Object.hasOwn(shapes, i.kind) || !Number.isInteger(i.color) || !colors[i.color])
+      throw Error()
   }
   for (const f of [...p.folders, ...p.diagrams]) {
     unique(f.id)
@@ -426,10 +460,16 @@ export function importProject(raw: string) {
     if (n.treeOrder !== undefined && !Number.isFinite(n.treeOrder)) throw Error()
   normalizeTree(p, true)
   for (const d of p.diagrams) {
+    if (d.grid !== undefined && ![0, 8, 16, 24, 32].includes(d.grid)) throw Error()
     const placed = new Set<string>()
     const shown = new Set<string>()
     if (!Array.isArray(d.places) || !Array.isArray(d.links)) throw Error()
     for (const n of d.places) {
+      for (const value of [n.width, n.height])
+        if (value !== undefined && (!Number.isFinite(value) || value < 1 || value > 1500))
+          throw Error()
+      if (n.color !== undefined && (!Number.isInteger(n.color) || !colors[n.color])) throw Error()
+      if (n.layer !== undefined && !Number.isFinite(n.layer)) throw Error()
       if (
         placed.has(n.id) ||
         !p.items.some((i) => i.id === n.id) ||
@@ -440,6 +480,15 @@ export function importProject(raw: string) {
       placed.add(n.id)
     }
     for (const e of d.links) {
+      if (e.bends !== undefined) {
+        const points = JSON.parse(e.bends)
+        if (
+          !Array.isArray(points) ||
+          !points.length ||
+          points.some((pt) => !Number.isFinite(pt.x) || !Number.isFinite(pt.y))
+        )
+          throw Error()
+      }
       if (shown.has(e.id)) throw Error()
       shown.add(e.id)
       if (!p.schemas) unique(e.id)
@@ -459,13 +508,31 @@ export function importProject(raw: string) {
     for (const row of list) strings(row.id)
   }
   for (const s of p.schemas) {
+    strings(s.base ?? '', s.stereotype ?? '')
+    const path = new Set([s.id])
+    let parent = s.base
+    while (parent) {
+      const schema = p.schemas.find((t) => t.id === parent)
+      if (!schema || path.has(parent)) throw Error()
+      path.add(parent)
+      parent = schema.base
+    }
     strings(s.name, s.prefix)
-    for (const value of [s.category, s.palettes, s.icon, s.blocked, s.description, s.status, s.priority])
+    for (const value of [
+      s.category,
+      s.palettes,
+      s.icon,
+      s.blocked,
+      s.description,
+      s.status,
+      s.priority,
+    ])
       if (value !== undefined) strings(value)
     for (const n of [s.width, s.height])
       if (n !== undefined && (!Number.isFinite(n) || n < 1 || n > 1500)) throw Error()
     if (s.order !== undefined && !Number.isFinite(s.order)) throw Error()
-    if (!Object.hasOwn(shapes, s.kind) || !Number.isInteger(s.color) || !colors[s.color]) throw Error()
+    if (!Object.hasOwn(shapes, s.kind) || !Number.isInteger(s.color) || !colors[s.color])
+      throw Error()
   }
   for (const kind of Object.keys(shapes)) if (!p.schemas.some((s) => s.id === kind)) throw Error()
   if (
@@ -481,10 +548,23 @@ export function importProject(raw: string) {
       if (key.startsWith('field_') && typeof value !== 'string') throw Error()
   }
   for (const f of p.fields) strings(f.name, f.type, f.schema, f.options)
-  for (const rule of p.rules) strings(rule.name, rule.from, rule.to)
+  for (const rule of p.rules) {
+    strings(rule.name, rule.from, rule.to)
+    for (const n of [rule.min, rule.max])
+      if (n !== undefined && (!Number.isInteger(n) || n < 0)) throw Error()
+  }
   for (const r of p.reports) strings(r.name, r.title, r.intro, r.body, r.footer)
   for (const s of p.saved) {
     strings(s.name, s.category, s.data)
+    if (s.category.startsWith('ea.delta:')) decode(s)
+    if (s.category.startsWith('ea.phase:') || s.category === 'ea.query') {
+      const data = JSON.parse(s.data)
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error()
+      if (s.category === 'ea.query') {
+        strings(data.start, data.direction, data.type)
+        if (!Number.isInteger(data.depth) || data.depth < 1 || data.depth > 10) throw Error()
+      }
+    }
     if (s.category === 'activity') {
       const event = JSON.parse(s.data)
       if (!Array.isArray(event.ids) || !Array.isArray(event.lines)) throw Error()
