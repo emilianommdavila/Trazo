@@ -1,7 +1,15 @@
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
 import { IndexeddbPersistence } from 'y-indexeddb'
-import type { Project, Diagram, Item, Folder, Place, Link } from './model'
+import {
+  upgrade,
+  type Project,
+  type Diagram,
+  type Item,
+  type Folder,
+  type Place,
+  type Link,
+} from './model'
 
 type Row = Y.Map<unknown>
 type Entity = { id: string }
@@ -10,6 +18,7 @@ type Table = Y.Map<Row>
 // Diff by stable IDs, never by array offsets: moving a node and editing its
 // description, or inserting two new elements, are independent operations.
 function write(row: Row, before: object | undefined, after: object) {
+  if (before) for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) row.delete(key)
   for (const [field, value] of Object.entries(after)) {
     const prev = before && Reflect.get(before, field)
     if (value === prev) continue
@@ -60,7 +69,31 @@ function read(root: Row): Project {
       links,
     }
   })
-  return { id: root.get('id') as string, name: root.get('name') as string, items, folders, diagrams }
+  const base = {
+    id: root.get('id') as string,
+    name: root.get('name') as string,
+    items,
+    folders,
+    diagrams,
+  }
+  if (!root.has('schemas')) {
+    const migrated = upgrade(structuredClone(base) as Project)
+    root.doc!.transact(() => write(root, base, migrated))
+    return migrated
+  }
+  const project: Project = {
+    ...base,
+    schemas: rows(root, 'schemas'),
+    fields: rows(root, 'fields'),
+    rules: rows(root, 'rules'),
+    reports: rows(root, 'reports'),
+    saved: rows(root, 'saved'),
+    relations: rows(root, 'relations'),
+  }
+  project.relations = project.relations.filter((r) => itemIds.has(r.source) && itemIds.has(r.target))
+  const valid = new Set(project.relations.map((r) => r.id))
+  for (const view of project.diagrams) view.links = view.links.filter((l) => valid.has(l.id))
+  return upgrade(project)
 }
 export async function createRoom(project: Project) {
   const doc = new Y.Doc()

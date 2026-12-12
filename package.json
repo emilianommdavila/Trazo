@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "tsx --test tests/*.test.ts",
     "dev": "node server.mjs --dev",
     "start": "node server.mjs",
     "lan": "npm run build && node server.mjs --lan",
@@ -10,6 +11,8 @@
   },
   "dependencies": {
     "@xyflow/react": "^12.8.0",
+    "docx": "^9.16.2",
+    "exceljs": "^4.4.0",
     "idb-keyval": "^6.2.2",
     "immer": "^11.2.14",
     "lib0": "^0.2.121",
@@ -26,6 +29,7 @@
   "devDependencies": {
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "tsx": "^4.23.15",
     "typescript": "~5.9.2",
     "vite": "^7.1.0"
   }

@@ -37,6 +37,15 @@ export type Item = {
   color: number
   description: string
   icon?: string
+  code?: string
+  template?: string
+  folder?: string
+  status?: string
+  priority?: string
+  owner?: string
+  url?: string
+  detail?: string
+  [key: `field_${string}`]: string | undefined
 }
 export type Place = { id: string; x: number; y: number }
 export type Link = {
@@ -49,7 +58,148 @@ export type Link = {
 }
 export type Folder = { id: string; name: string; parent: string }
 export type Diagram = Folder & { places: Place[]; links: Link[] }
-export type Project = { id: string; name: string; folders: Folder[]; diagrams: Diagram[]; items: Item[] }
+export type Relation = Pick<Link, 'id' | 'source' | 'target' | 'label'> & { type: string }
+export type Schema = { id: string; name: string; prefix: string; kind: Kind; color: number }
+export type Field = {
+  id: string
+  schema: string
+  name: string
+  type: string
+  options: string
+  required: boolean
+}
+export type Rule = { id: string; name: string; from: string; to: string }
+export type FormDoc = {
+  id: string
+  name: string
+  title: string
+  intro: string
+  body: string
+  footer: string
+}
+export type Saved = { id: string; name: string; category: string; data: string }
+export type Project = {
+  id: string
+  name: string
+  folders: Folder[]
+  diagrams: Diagram[]
+  items: Item[]
+  relations: Relation[]
+  schemas: Schema[]
+  fields: Field[]
+  rules: Rule[]
+  reports: FormDoc[]
+  saved: Saved[]
+}
+export type Edit = (fn: (draft: Project) => void, key?: string) => void
+export const statuses = ['Borrador', 'En revisión', 'Aprobado', 'Implementado', 'Validado']
+export const priorities = ['Alta', 'Media', 'Baja']
+export function defaults() {
+  const schemas: Schema[] = [
+    ...Object.entries(shapes).map(([id, [name]]) => ({
+      id,
+      name,
+      prefix: (
+        {
+          task: 'ACT',
+          decision: 'DEC',
+          start: 'INI',
+          end: 'FIN',
+          note: 'NOT',
+          text: 'TXT',
+          entity: 'CL',
+          actor: 'AC',
+          use: 'CU',
+        } as Record<string, string>
+      )[id],
+      kind: id as Kind,
+      color: 0,
+    })),
+    { id: 'requirement', name: 'Requerimiento funcional', prefix: 'RF', kind: 'task', color: 1 },
+    { id: 'quality', name: 'Requerimiento no funcional', prefix: 'RNF', kind: 'task', color: 1 },
+    { id: 'business', name: 'Regla de negocio', prefix: 'RN', kind: 'note', color: 3 },
+    { id: 'test', name: 'Caso de prueba', prefix: 'CP', kind: 'task', color: 2 },
+    { id: 'story', name: 'Historia de usuario', prefix: 'HU', kind: 'note', color: 0 },
+    { id: 'component', name: 'Componente', prefix: 'CMP', kind: 'entity', color: 1 },
+  ]
+  const fields: Field[] = []
+  for (const [schema, names] of Object.entries({
+    requirement: ['Criterios de aceptación'],
+    story: ['Criterios de aceptación'],
+    business: ['Condición', 'Resultado'],
+    use: [
+      'Actores',
+      'Precondiciones',
+      'Flujo principal',
+      'Flujos alternativos',
+      'Excepciones',
+      'Postcondiciones',
+    ],
+    test: ['Precondiciones', 'Pasos', 'Resultado esperado', 'Resultado obtenido'],
+    entity: ['Atributos', 'Métodos'],
+  }))
+    names.forEach((name, index) =>
+      fields.push({
+        id: schema + index,
+        schema,
+        name,
+        type: 'Área de texto',
+        options: '',
+        required: false,
+      }),
+    )
+  const rules = [
+    'Flujo',
+    'Depende de',
+    'Satisface',
+    'Implementa',
+    'Valida',
+    'Incluye',
+    'Extiende',
+    'Asociación',
+    'Generalización',
+    'Composición',
+    'Agregación',
+  ].map((name, i) => ({ id: `rule${i}`, name, from: '', to: '' }))
+  const reports: FormDoc[] = [
+    {
+      id: 'spec',
+      name: 'Especificación funcional',
+      title: '{{proyecto}} · Especificación funcional',
+      intro: 'Fecha: {{fecha}} · {{cantidad}} elementos',
+      body: '{{codigo}} · {{nombre}}\n{{tipo}} · {{estado}} · Prioridad: {{prioridad}}\n{{descripcion}}\n{{campos}}\nRelaciones: {{relaciones}}\nDiagramas: {{diagramas}}',
+      footer: '{{proyecto}} · Trazo',
+    },
+  ]
+  return { schemas, fields, rules, reports, relations: [] as Relation[], saved: [] as Saved[] }
+}
+export const typeOf = (item: Item) => item.template || item.kind
+export const schemaOf = (p: Project, item: Item) => p.schemas.find((s) => s.id === typeOf(item))!
+export function nextCode(p: Project, prefix: string) {
+  let max = 0
+  for (const item of p.items)
+    if (item.code?.startsWith(prefix + '-'))
+      max = Math.max(max, parseInt(item.code.slice(prefix.length + 1)) || 0)
+  return prefix + '-' + String(max + 1).padStart(3, '0')
+}
+export function upgrade(p: Project) {
+  if (!p.schemas) {
+    Object.assign(p, defaults())
+    for (const d of p.diagrams)
+      for (const { id, source, target, label } of d.links)
+        p.relations.push({ id, source, target, label, type: 'rule0' })
+  }
+  const used = new Set<string>()
+  const ordered = p.items.every((i) => !i.code)
+    ? p.items
+    : [...p.items].sort((a, b) => a.id.localeCompare(b.id))
+  for (const i of ordered) {
+    if (!i.code) i.code = nextCode(p, schemaOf(p, i).prefix)
+    if (used.has(i.code)) i.code += '-' + i.id
+    used.add(i.code)
+  }
+  return p
+}
 // randomUUID is not exposed on plain HTTP when joining over Wi-Fi.
 export const uid = () => {
   if (crypto.randomUUID) return crypto.randomUUID()
@@ -73,6 +223,7 @@ export function size(kind: Kind) {
 export function empty(name: string): Project {
   const folder = { id: uid(), name: 'Diagramas', parent: '' }
   return {
+    ...defaults(),
     id: uid(),
     name,
     folders: [folder],
@@ -138,7 +289,10 @@ export function demo() {
     places: [pay, order, ship].map((id, i) => ({ id, x: 0, y: i * 140 })),
     links: [link(pay, order), link(order, ship)],
   })
-  return p
+  for (const view of p.diagrams)
+    for (const { id, source, target, label } of view.links)
+      p.relations.push({ id, source, target, label, type: 'rule0' })
+  return upgrade(p)
 }
 export type Workspace = { projects: Project[]; active: string }
 type Index = { ids: string[]; active: string }
@@ -153,7 +307,7 @@ export const repository = {
       const projects = await getMany<Project>(index.ids.map(projectKey))
       if (!projects.every((p) => p !== undefined) || !index.ids.includes(index.active))
         throw Error('Índice incompleto')
-      saved = { projects, active: index.active }
+      saved = { projects: projects.map(upgrade), active: index.active }
       return saved
     }
     const project = demo()
@@ -213,6 +367,7 @@ export function importProject(raw: string) {
   }
   for (const d of p.diagrams) {
     const placed = new Set<string>()
+    const shown = new Set<string>()
     if (!Array.isArray(d.places) || !Array.isArray(d.links)) throw Error()
     for (const n of d.places) {
       if (
@@ -225,7 +380,9 @@ export function importProject(raw: string) {
       placed.add(n.id)
     }
     for (const e of d.links) {
-      unique(e.id)
+      if (shown.has(e.id)) throw Error()
+      shown.add(e.id)
+      if (!p.schemas) unique(e.id)
       strings(e.label)
       if (
         !placed.has(e.source) ||
@@ -236,5 +393,33 @@ export function importProject(raw: string) {
     }
   }
   p.id = uid()
+  upgrade(p)
+  for (const list of [p.rules, p.schemas, p.fields, p.reports, p.saved, p.relations]) {
+    if (!Array.isArray(list) || new Set(list.map((x) => x.id)).size !== list.length) throw Error()
+    for (const row of list) strings(row.id)
+  }
+  for (const s of p.schemas) {
+    strings(s.name, s.prefix)
+    if (!Object.hasOwn(shapes, s.kind) || !colors[s.color]) throw Error()
+  }
+  for (const kind of Object.keys(shapes)) if (!p.schemas.some((s) => s.id === kind)) throw Error()
+  for (const i of p.items) if (!schemaOf(p, i)) throw Error()
+  for (const f of p.fields) strings(f.name, f.type, f.schema, f.options)
+  for (const rule of p.rules) strings(rule.name, rule.from, rule.to)
+  for (const r of p.reports) strings(r.name, r.title, r.intro, r.body, r.footer)
+  for (const s of p.saved) strings(s.name, s.category, s.data)
+  for (const r of p.relations) {
+    strings(r.label, r.type)
+    if (
+      !p.items.some((i) => i.id === r.source) ||
+      !p.items.some((i) => i.id === r.target) ||
+      !p.rules.some((rule) => rule.id === r.type)
+    )
+      throw Error()
+  }
+  for (const view of p.diagrams)
+    for (const l of view.links)
+      if (!p.relations.some((r) => r.id === l.id && r.source === l.source && r.target === l.target))
+        throw Error()
   return p
 }

@@ -1,0 +1,47 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { demo, importProject, type Diagram } from '../src/model'
+import { impact, insertRelated, relate, erase, allowed } from '../src/graph'
+
+test('una relación sobrevive a quitar una vista y se elimina globalmente por su ID', () => {
+  const p = demo()
+  const first = p.diagrams[0]
+  const original = first.links[0]
+  const other: Diagram = { id: 'vista', name: 'Vista', parent: '', places: [], links: [] }
+  p.diagrams.push(other)
+  insertRelated(p, other, impact(p, original.source, 'out', 1))
+  assert.equal(other.links[0].id, original.id)
+  const copy = importProject(JSON.stringify(p))
+  first.links.shift()
+  assert.equal(impact(p, original.source, 'out', 1).length, 2)
+  erase(copy, original.id)
+  assert.ok(copy.diagrams.every((v) => !v.links.some((l) => l.id === original.id)))
+  assert.equal(impact(copy, original.source).length, 1)
+})
+
+test('migración de proyectos anteriores sin perder conexiones ni etiquetas', () => {
+  const { id, name, items, diagrams, folders } = demo()
+  const p = importProject(JSON.stringify({ id, name, items, diagrams, folders }))
+  assert.equal(p.relations.length, diagrams.flatMap((v) => v.links).length)
+  assert.ok(p.relations.some((l) => l.label === 'Sí'))
+  assert.equal(new Set(p.items.map((i) => i.code)).size, p.items.length)
+})
+
+test('impacto dirigido y acotado con ciclos y reglas semánticas', () => {
+  const p = demo()
+  const [a, b, c] = p.items
+  const rule = { id: 'valida', name: 'Valida', from: 'start', to: 'task' }
+  assert.ok(allowed(rule, a, b))
+  assert.ok(!allowed(rule, b, a))
+  relate(p, a.id, b.id, 'rule1')
+  relate(p, b.id, c.id, 'rule1')
+  relate(p, c.id, a.id, 'rule1')
+  assert.deepEqual(
+    impact(p, a.id, 'out', 10, 'rule1').map((h) => h.id),
+    [a.id, b.id, c.id],
+  )
+  assert.deepEqual(
+    impact(p, a.id, 'in', 1, 'rule1').map((h) => h.id),
+    [a.id, c.id],
+  )
+})

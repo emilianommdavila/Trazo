@@ -51,6 +51,10 @@ import { MinusCircle as MinusIcon } from 'lucide-react'
 import './style.css'
 import { LiveProject, People, StartSharing, recent } from './Collaboration'
 import type { Room } from './live'
+import { nextCode, schemaOf, typeOf } from './model'
+import { erase, showLinks } from './graph'
+import { Panel, Properties, sections, type Section } from './Panel'
+import './panel.css'
 
 function SymbolIcon({ item }: { item: Item }) {
   const Icon = shapes[item.kind][1]
@@ -96,6 +100,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   const [workspace, setWorkspace] = useState(initial)
   const p = room ? initial.projects[0] : workspace.projects.find((x) => x.id === workspace.active)!
   const [active, setActive] = useState(p.diagrams[0].id)
+  const [section, setSection] = useState<Section>('Modelo')
   const d = p.diagrams.find((x) => x.id === active) || p.diagrams[0]
   const [tabs, setTabs] = useState([d.id])
   const [selection, select] = useState<Selection>(
@@ -103,7 +108,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   )
   const item =
     selection.nodes.length === 1 ? p.items.find((i) => i.id === selection.nodes[0]) : undefined
-  const edge = d.links.find((e) => e.id === selection.edge)
+  const edge = p.relations.find((e) => e.id === selection.edge)
   const [left, setLeft] = useState(innerWidth >= 740)
   const [right, setRight] = useState(innerWidth >= 1040)
   const [query, setQuery] = useState('')
@@ -157,7 +162,16 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     )
   }
   const change: Change = (fn, key) =>
-    edit((project) => fn(project.diagrams.find((a) => a.id === d.id)!), key)
+    edit((project) => {
+      const view = project.diagrams.find((a) => a.id === d.id)!
+      fn(view)
+      if (view.links.length > d.links.length) {
+        for (const link of view.links.slice(d.links.length)) {
+          const { id, source, target, label } = link
+          project.relations.push({ id, source, target, label, type: 'rule0' })
+        }
+      }
+    }, key)
   function history(back: boolean) {
     if (room) {
       if (back) room.undo.undo()
@@ -176,6 +190,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     select(none)
   }
   function switchTo(project: Project, projects = workspace.projects) {
+    setSection('Modelo')
     setWorkspace({ projects, active: project.id })
     setTabs([project.diagrams[0].id])
     setActive(project.diagrams[0].id)
@@ -190,6 +205,7 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     switchTo(project, [...workspace.projects, project])
   }
   function open(id: string, selected?: string) {
+    setSection('Modelo')
     setActive(id)
     setTabs((t) => (t.includes(id) ? t : [...t, id]))
     select(selected ? { nodes: [selected] } : none)
@@ -237,6 +253,8 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
           a.items.push({
             id,
             name: shapes[kind][0],
+            code: nextCode(a, a.schemas.find((s) => s.id === kind)!.prefix),
+            folder: d.parent,
             kind,
             description: '',
             color:
@@ -245,6 +263,11 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         a.diagrams
           .find((o) => o.id === d.id)!
           .places.push({ id, x: point.x - w / 2, y: point.y - h / 2 })
+        if (existing)
+          showLinks(
+            a,
+            a.diagrams.find((view) => view.id === d.id)!,
+          )
       })
     }
     select({ nodes: [id] })
@@ -252,7 +275,10 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
   function remove(global = false) {
     const ids = selection.nodes
     edit((a) => {
-      if (global) a.items = a.items.filter((i) => !ids.includes(i.id))
+      if (global) {
+        a.items = a.items.filter((i) => !ids.includes(i.id))
+        a.relations = a.relations.filter((r) => !ids.includes(r.source) && !ids.includes(r.target))
+      }
       for (const view of a.diagrams) {
         if (!global && d.id !== view.id) continue
         view.places = view.places.filter((n) => !ids.includes(n.id))
@@ -312,10 +338,12 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     collapse(collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id])
   }
   const needle = query.trim().toLowerCase()
-  const match = (o: { name: string }) => o.name.toLowerCase().includes(needle)
+  const match = (o: { name: string; code?: string }) =>
+    `${o.code || ''} ${o.name}`.toLowerCase().includes(needle)
   function actions(o: Project['folders'][number], folder: boolean) {
     const blocked = folder
-      ? [...p.diagrams, ...p.folders].some((a) => a.parent === o.id)
+      ? [...p.diagrams, ...p.folders].some((a) => a.parent === o.id) ||
+        p.items.some((i) => i.folder === o.id)
       : p.diagrams.length === 1
     return (
       <div className="actions">
@@ -421,7 +449,19 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
     )
   }
   const used = item ? p.diagrams.filter((view) => view.places.some((n) => n.id === item.id)) : []
-  const links = item ? d.links.filter((l) => l.source === item.id || l.target === item.id) : []
+  const links = item ? p.relations.filter((l) => l.source === item.id || l.target === item.id) : []
+  const relationById = new Map(p.relations.map((r) => [r.id, r]))
+  const projected = {
+    ...d,
+    links: d.links.map((l) => {
+      const rel = relationById.get(l.id)!
+      return {
+        ...l,
+        label:
+          rel.label || (rel.type !== 'rule0' ? p.rules.find((r) => r.id === rel.type)?.name : '') || '',
+      }
+    }),
+  }
   const shown = p.diagrams.filter((v) => tabs.includes(v.id) || v.id === d.id)
   const label = (id: string) => p.items.find((i) => i.id === id)?.name
   return (
@@ -574,292 +614,371 @@ function App({ initial, room, invite = false }: { initial: Workspace; room?: Roo
         </button>
         {room ? <People room={room} project={p} invite={invite} /> : <StartSharing project={p} />}
       </header>
-      <div className="layout">
-        {left && (
-          <aside className="explorer">
-            <div className="heading">
-              Explorador
-              <div className="spacer" />
-              <button title="Nueva carpeta" onClick={() => addFolder()}>
-                <FolderPlus />
-              </button>
-              <button title="Nuevo diagrama" onClick={() => addDiagram()}>
-                <Plus />
-              </button>
-            </div>
-            <label className="search">
-              <Search size={16} />
-              <input
-                placeholder="Buscar en el proyecto"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            <section>{tree('')}</section>
-            <hr />
-            <div className="row folder">
-              <button onClick={() => toggle('items')}>
-                {collapsed.includes('items') ? <ChevronRight /> : <ChevronDown />}
-                <Box />
-                Elementos <small>{p.items.length}</small>
-              </button>
-            </div>
-            {(!collapsed.includes('items') || needle) &&
-              p.items.filter(match).map((i) => (
-                <div key={i.id} className={'row element ' + (item === i ? 'highlight' : '')}>
-                  <button
-                    title="Arrastrá al lienzo para reutilizar"
-                    draggable
-                    onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
-                    onClick={() => {
-                      select({ nodes: [i.id] })
-                      const n = d.places.find((n) => n.id === i.id)
-                      if (!n) setRight(true)
-                      else {
-                        const [w, h] = size(i.kind)
-                        flow.setCenter(n.x + w / 2, n.y + h / 2, { zoom: flow.getZoom(), duration: 200 })
-                      }
-                    }}
-                  >
-                    <SymbolIcon item={i} />
-                    <span>{i.name || 'Sin nombre'}</span>
-                  </button>
-                </div>
-              ))}
-            <div className="spacer" />
-            <button
-              className="help"
-              onClick={() =>
-                ask({
-                  title: 'Cómo usar Trazo',
-                  body: (
-                    <>
-                      <p>
-                        Elegí una forma de la barra inferior y hacé clic en el lienzo. Para conectar
-                        formas, arrastrá desde uno de los puntos de su borde hasta otro elemento.
-                      </p>
-                      <p>
-                        Arrastrá un elemento del explorador a otro diagrama para reutilizarlo. El nombre,
-                        la descripción y el color se comparten.
-                      </p>
-                      <p>
-                        Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr: quitar del
-                        diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
-                      </p>
-                      <p>
-                        Compartir crea una sala independiente. Las salas se guardan en el servidor y los
-                        proyectos locales en este navegador. Exportá un JSON como copia de seguridad.
-                      </p>
-                    </>
-                  ),
-                })
-              }
-            >
-              <HelpCircle />
-              Ayuda y atajos
-            </button>
-          </aside>
-        )}
-        <article>
-          <nav>
-            <button title="Explorador" onClick={() => setLeft(!left)}>
-              <PanelLeft />
-            </button>
-            <div className="tabs">
-              {shown.map((v) => (
-                <div className={'tab ' + (v.id === d.id ? 'selected' : '')} key={v.id}>
-                  <button onClick={() => open(v.id)} onDoubleClick={() => rename(v.id, v.name)}>
-                    <Workflow />
-                    <span>{v.name}</span>
-                  </button>
-                  {shown.length > 1 && (
+      <div className="sections">
+        {sections.map((s) => (
+          <button key={s} className={section === s ? 'current' : ''} onClick={() => setSection(s)}>
+            {s}
+          </button>
+        ))}
+      </div>
+      {section !== 'Modelo' ? (
+        <Panel
+          key={p.id}
+          section={section}
+          project={p}
+          diagram={d}
+          selected={item}
+          edit={edit}
+          choose={(id) => select({ nodes: [id] })}
+          go={setSection}
+          open={(id, element) => {
+            open(id, element)
+            setRight(true)
+          }}
+        />
+      ) : (
+        <div className="layout">
+          {left && (
+            <aside className="explorer">
+              <div className="heading">
+                Explorador
+                <div className="spacer" />
+                <button title="Nueva carpeta" onClick={() => addFolder()}>
+                  <FolderPlus />
+                </button>
+                <button title="Nuevo diagrama" onClick={() => addDiagram()}>
+                  <Plus />
+                </button>
+              </div>
+              <label className="search">
+                <Search size={16} />
+                <input
+                  placeholder="Buscar en el proyecto"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </label>
+              <section>{tree('')}</section>
+              <hr />
+              <div className="row folder">
+                <button onClick={() => toggle('items')}>
+                  {collapsed.includes('items') ? <ChevronRight /> : <ChevronDown />}
+                  <Box />
+                  Elementos <small>{p.items.length}</small>
+                </button>
+              </div>
+              {(!collapsed.includes('items') || needle) &&
+                p.items.filter(match).map((i) => (
+                  <div key={i.id} className={'row element ' + (item === i ? 'highlight' : '')}>
                     <button
-                      title="Cerrar pestaña"
+                      title={`${i.code} · ${schemaOf(p, i).name} · Arrastrá al lienzo para reutilizar`}
+                      draggable
+                      onDragStart={(e) => e.dataTransfer.setData('item', i.id)}
                       onClick={() => {
-                        const rest = shown.filter((t) => t.id !== v.id).map((t) => t.id)
-                        setTabs(rest)
-                        if (d.id === v.id) open(rest.at(-1)!)
+                        select({ nodes: [i.id] })
+                        const n = d.places.find((n) => n.id === i.id)
+                        if (!n) setRight(true)
+                        else {
+                          const [w, h] = size(i.kind)
+                          flow.setCenter(n.x + w / 2, n.y + h / 2, {
+                            zoom: flow.getZoom(),
+                            duration: 200,
+                          })
+                        }
                       }}
                     >
-                      <X />
+                      <SymbolIcon item={i} />
+                      <span>{i.name || 'Sin nombre'}</span>
                     </button>
-                  )}
-                </div>
-              ))}
-            </div>
-            <button title="Crear diagrama" onClick={() => addDiagram(d.parent)}>
-              <Plus />
-            </button>
-            <div className="spacer" />
-            <button title="Inspector" onClick={() => setRight(!right)}>
-              <PanelRight />
-            </button>
-          </nav>
-          <Canvas
-            room={room}
-            key={p.id + d.id}
-            diagram={d}
-            items={p.items}
-            selection={selection}
-            select={select}
-            change={change}
-            add={add}
-          />
-        </article>
-        {right && (
-          <aside className="inspector">
-            <div className="heading">
-              Propiedades
+                  </div>
+                ))}
               <div className="spacer" />
-              <button title="Cerrar inspector" onClick={() => setRight(false)}>
-                <X />
+              <button
+                className="help"
+                onClick={() =>
+                  ask({
+                    title: 'Cómo usar Trazo',
+                    body: (
+                      <>
+                        <p>
+                          Elegí una forma de la barra inferior y hacé clic en el lienzo. Para conectar
+                          formas, arrastrá desde uno de los puntos de su borde hasta otro elemento.
+                        </p>
+                        <p>
+                          Arrastrá un elemento del explorador a otro diagrama para reutilizarlo. El
+                          nombre, la descripción y el color se comparten.
+                        </p>
+                        <p>
+                          Espacio + arrastrar: mover lienzo. Rueda: zoom. F2: renombrar. Supr: quitar del
+                          diagrama. Ctrl+Z / Ctrl+Y: deshacer y rehacer.
+                        </p>
+                        <p>
+                          Compartir crea una sala independiente. Las salas se guardan en el servidor y
+                          los proyectos locales en este navegador. Exportá un JSON como copia de
+                          seguridad.
+                        </p>
+                      </>
+                    ),
+                  })
+                }
+              >
+                <HelpCircle />
+                Ayuda y atajos
               </button>
-            </div>
-            {item ? (
-              <div key={item.id}>
-                <section>
-                  <div className="kind">
-                    <SymbolIcon item={item} />
-                    {shapes[item.kind][0]}
-                  </div>
-                  <label>
-                    Nombre
-                    <input
-                      value={item.name}
-                      onChange={(e) => update({ name: e.target.value }, 'name')}
-                    />
-                  </label>
-                  <label>
-                    Descripción
-                    <textarea
-                      placeholder="Agregar descripción…"
-                      value={item.description}
-                      onChange={(e) => update({ description: e.target.value }, 'description')}
-                    />
-                  </label>
-                  <label>Color</label>
-                  <div className="colors">
-                    {colors.map(([color], index) => (
-                      <button
-                        key={color}
-                        style={{ background: color, outlineColor: color }}
-                        title={['Violeta', 'Azul', 'Verde', 'Ámbar', 'Rojo', 'Gris'][index]}
-                        className={item.color === index ? 'picked' : ''}
-                        onClick={() => update({ color: index })}
-                      >
-                        {item.color === index && <Check />}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-                <section>
-                  <h3>
-                    Conexiones <small>{links.length}</small>
-                  </h3>
-                  {links.map((l) => (
-                    <button
-                      className="related"
-                      key={l.id}
-                      onClick={() => select({ nodes: [], edge: l.id })}
-                    >
-                      {l.source === item.id ? <ArrowRight /> : <ArrowLeft />}
-                      <span>{label(l.source === item.id ? l.target : l.source)}</span>
-                    </button>
-                  ))}
-                  {!links.length && <p>Arrastrá desde un punto del borde para conectar.</p>}
-                </section>
-                <section>
-                  <h3>
-                    Usado en <small>{used.length}</small>
-                  </h3>
-                  {used.map((v) => (
-                    <button
-                      className={'related ' + (v.id === d.id ? 'purple' : '')}
-                      key={v.id}
-                      onClick={() => open(v.id, item.id)}
-                    >
+            </aside>
+          )}
+          <article>
+            <nav>
+              <button title="Explorador" onClick={() => setLeft(!left)}>
+                <PanelLeft />
+              </button>
+              <div className="tabs">
+                {shown.map((v) => (
+                  <div className={'tab ' + (v.id === d.id ? 'selected' : '')} key={v.id}>
+                    <button onClick={() => open(v.id)} onDoubleClick={() => rename(v.id, v.name)}>
                       <Workflow />
                       <span>{v.name}</span>
                     </button>
-                  ))}
-                </section>
-                <section>
-                  {used.includes(d) && (
-                    <button onClick={() => remove()}>
-                      <MinusIcon />
-                      Quitar del diagrama
+                    {shown.length > 1 && (
+                      <button
+                        title="Cerrar pestaña"
+                        onClick={() => {
+                          const rest = shown.filter((t) => t.id !== v.id).map((t) => t.id)
+                          setTabs(rest)
+                          if (d.id === v.id) open(rest.at(-1)!)
+                        }}
+                      >
+                        <X />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <button title="Crear diagrama" onClick={() => addDiagram(d.parent)}>
+                <Plus />
+              </button>
+              <div className="spacer" />
+              <button title="Inspector" onClick={() => setRight(!right)}>
+                <PanelRight />
+              </button>
+            </nav>
+            <Canvas
+              room={room}
+              key={p.id + d.id}
+              diagram={projected}
+              items={p.items}
+              selection={selection}
+              select={select}
+              change={change}
+              add={add}
+            />
+          </article>
+          {right && (
+            <aside className="inspector">
+              <div className="heading">
+                Propiedades
+                <div className="spacer" />
+                <button title="Cerrar inspector" onClick={() => setRight(false)}>
+                  <X />
+                </button>
+              </div>
+              {item ? (
+                <div key={item.id}>
+                  <section>
+                    <div className="kind">
+                      <SymbolIcon item={item} />
+                      {schemaOf(p, item).name} <small>{item.code}</small>
+                    </div>
+                    <label>
+                      Nombre
+                      <input
+                        value={item.name}
+                        onChange={(e) => update({ name: e.target.value }, 'name')}
+                      />
+                    </label>
+                    <label>
+                      Descripción
+                      <textarea
+                        placeholder="Agregar descripción…"
+                        value={item.description}
+                        onChange={(e) => update({ description: e.target.value }, 'description')}
+                      />
+                    </label>
+                    <label>Color</label>
+                    <div className="colors">
+                      {colors.map(([color], index) => (
+                        <button
+                          key={color}
+                          style={{ background: color, outlineColor: color }}
+                          title={['Violeta', 'Azul', 'Verde', 'Ámbar', 'Rojo', 'Gris'][index]}
+                          className={item.color === index ? 'picked' : ''}
+                          onClick={() => update({ color: index })}
+                        >
+                          {item.color === index && <Check />}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  <section>
+                    <button className="purple" onClick={() => setSection('Trazabilidad')}>
+                      <Workflow />
+                      Ver trazabilidad
                     </button>
+                    <Properties p={p} i={item} update={update} />
+                    {item.detail && p.diagrams.some((v) => v.id === item.detail) && (
+                      <button className="purple" onClick={() => open(item.detail!)}>
+                        Abrir diagrama interno
+                      </button>
+                    )}
+                  </section>
+                  <section>
+                    <h3>
+                      Relaciones <small>{links.length}</small>
+                    </h3>
+                    {links.map((l) => (
+                      <button
+                        className="related"
+                        key={l.id}
+                        title={p.rules.find((r) => r.id === l.type)?.name}
+                        onClick={() => select({ nodes: [], edge: l.id })}
+                      >
+                        {l.source === item.id ? <ArrowRight /> : <ArrowLeft />}
+                        <span>{label(l.source === item.id ? l.target : l.source)}</span>
+                      </button>
+                    ))}
+                    {!links.length && <p>Arrastrá desde un punto del borde para conectar.</p>}
+                  </section>
+                  <section>
+                    <h3>
+                      Usado en <small>{used.length}</small>
+                    </h3>
+                    {used.map((v) => (
+                      <button
+                        className={'related ' + (v.id === d.id ? 'purple' : '')}
+                        key={v.id}
+                        onClick={() => open(v.id, item.id)}
+                      >
+                        <Workflow />
+                        <span>{v.name}</span>
+                      </button>
+                    ))}
+                  </section>
+                  <section>
+                    {used.includes(d) && (
+                      <button onClick={() => remove()}>
+                        <MinusIcon />
+                        Quitar del diagrama
+                      </button>
+                    )}
+                    <button
+                      className="danger"
+                      onClick={() =>
+                        ask({
+                          title: `¿Eliminar ${item.name} del proyecto?`,
+                          body: 'Se quitará de todos los diagramas junto con sus conexiones.',
+                          apply: () => remove(true),
+                        })
+                      }
+                    >
+                      <Trash2 />
+                      Eliminar del proyecto
+                    </button>
+                  </section>
+                </div>
+              ) : edge ? (
+                <section>
+                  <h3>Conexión</h3>
+                  <p>
+                    {label(edge.source)} → {label(edge.target)}
+                  </p>
+                  <label>
+                    Etiqueta
+                    <input
+                      value={edge.label}
+                      onChange={(e) =>
+                        edit((a) => {
+                          a.relations.find((r) => r.id === edge.id)!.label = e.target.value
+                        }, edge.id)
+                      }
+                    />
+                  </label>
+                  <label>
+                    Tipo
+                    <select
+                      value={edge.type}
+                      onChange={(e) =>
+                        edit((a) => {
+                          a.relations.find((r) => r.id === edge.id)!.type = e.target.value
+                        })
+                      }
+                    >
+                      {p.rules
+                        .filter(
+                          (r) =>
+                            (!r.from || r.from === typeOf(p.items.find((i) => i.id === edge.source)!)) &&
+                            (!r.to || r.to === typeOf(p.items.find((i) => i.id === edge.target)!)),
+                        )
+                        .map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {d.links.some((l) => l.id === edge.id) && (
+                    <button onClick={() => remove()}>Quitar del diagrama</button>
                   )}
                   <button
                     className="danger"
                     onClick={() =>
                       ask({
-                        title: `¿Eliminar ${item.name} del proyecto?`,
-                        body: 'Se quitará de todos los diagramas junto con sus conexiones.',
-                        apply: () => remove(true),
+                        title: '¿Eliminar relación del modelo?',
+                        body: 'Se quitará de todos los diagramas.',
+                        apply: () => {
+                          edit((a) => erase(a, edge.id))
+                          select(none)
+                        },
                       })
                     }
                   >
                     <Trash2 />
-                    Eliminar del proyecto
+                    Eliminar relación
                   </button>
                 </section>
-              </div>
-            ) : edge ? (
-              <section>
-                <h3>Conexión</h3>
-                <p>
-                  {label(edge.source)} → {label(edge.target)}
-                </p>
-                <label>
-                  Etiqueta
-                  <input
-                    value={edge.label}
-                    onChange={(e) =>
-                      change((a) => {
-                        a.links.find((l) => l.id === edge.id)!.label = e.target.value
-                      }, edge.id)
-                    }
-                  />
-                </label>
-                <button className="danger" onClick={() => remove()}>
-                  <Trash2 />
-                  Eliminar conexión
-                </button>
-              </section>
-            ) : selection.nodes.length > 1 ? (
-              <section>
-                <h3>{selection.nodes.length} elementos seleccionados</h3>
-                <button onClick={() => remove()}>Quitar del diagrama</button>
-              </section>
-            ) : (
-              <section>
-                <div className="kind">
-                  <Workflow />
-                  Diagrama
-                </div>
-                <label>
-                  Nombre
-                  <input
-                    value={d.name}
-                    onChange={(e) =>
-                      change((v) => {
-                        v.name = e.target.value
-                      }, d.id)
-                    }
-                  />
-                </label>
-                <p>
-                  {d.places.length} elementos · {d.links.length} conexiones
-                </p>
-                <p>
-                  <MousePointer2 size={16} /> Seleccioná un elemento para editar sus propiedades.
-                </p>
-              </section>
-            )}
-          </aside>
-        )}
-      </div>
+              ) : selection.nodes.length > 1 ? (
+                <section>
+                  <h3>{selection.nodes.length} elementos seleccionados</h3>
+                  <button onClick={() => remove()}>Quitar del diagrama</button>
+                </section>
+              ) : (
+                <section>
+                  <div className="kind">
+                    <Workflow />
+                    Diagrama
+                  </div>
+                  <label>
+                    Nombre
+                    <input
+                      value={d.name}
+                      onChange={(e) =>
+                        change((v) => {
+                          v.name = e.target.value
+                        }, d.id)
+                      }
+                    />
+                  </label>
+                  <p>
+                    {d.places.length} elementos · {d.links.length} conexiones
+                  </p>
+                  <p>
+                    <MousePointer2 size={16} /> Seleccioná un elemento para editar sus propiedades.
+                  </p>
+                </section>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
       {dialog && <Modal dialog={dialog} close={() => ask(undefined)} />}
     </main>
   )
