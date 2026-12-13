@@ -111,13 +111,16 @@ function read(root: Row): Project {
   }
   return upgrade(project)
 }
-export async function createRoom(project: Project) {
+export async function createRoom(project: Project, space?: string) {
   const doc = new Y.Doc()
   write(doc.getMap('project'), undefined, project)
   doc.getMap('project').set('toolkit', 2)
   const body = Y.encodeStateAsUpdate(doc)
   doc.destroy()
-  const result = await fetch('/api/rooms', { method: 'POST', body: new Blob([body.slice()]) })
+  const result = await fetch('/api/rooms' + (space ? '?space=' + encodeURIComponent(space) : ''), {
+    method: 'POST',
+    body: new Blob([body.slice()]),
+  })
   if (!result.ok) throw Error()
   return result.text()
 }
@@ -140,15 +143,28 @@ export class Room {
   provider: WebsocketProvider
   cache: IndexeddbPersistence
   id: string
-  constructor(id: string, user: Profile) {
+  constructor(
+    id: string,
+    user: Profile,
+    readonly account?: string,
+  ) {
     this.id = id
-    this.provider = new WebsocketProvider(`ws://${location.host}/sync`, id, this.doc, {
+    const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
+    this.provider = new WebsocketProvider(`${protocol}://${location.host}/sync`, id, this.doc, {
       disableBc: true,
       connect: false,
     })
-    this.cache = new IndexeddbPersistence(`trazo-live-${id}`, this.doc)
+    this.cache = new IndexeddbPersistence(
+      `trazo-live-${account ? account + '-' : ''}${id}`,
+      this.doc,
+    )
     this.provider.awareness.setLocalState({ user, diagram: '', nodes: [] })
-    this.provider.on('connection-close', () => {
+    this.provider.on('connection-close', (event: CloseEvent | null) => {
+      if (account && event?.code === 4001) {
+        this.provider.disconnect()
+        location.replace('/')
+        return
+      }
       if (this.provider.awareness.getLocalState())
         this.publish({ moving: undefined, cursor: undefined })
     })

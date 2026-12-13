@@ -1,0 +1,101 @@
+.cloud-home {
+  height: 100dvh;
+  overflow: auto;
+  background: #f6f7fc;
+  color: #27324c;
+}
+.cloud-home header,
+.cloud-actions,
+.cloud-person,
+.cloud-home h2,
+.cloud-grid small {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cloud-home header {
+  background: white;
+  padding: 15px 5%;
+  border-bottom: 1px solid #e3e6f2;
+}
+.cloud-home header span {
+  color: #6049d6;
+  font-weight: 600;
+}
+.cloud-home header small,
+.cloud-person button {
+  margin-left: auto;
+}
+.cloud-body {
+  max-width: 1080px;
+  margin: auto;
+  padding: 5vh 5%;
+}
+.cloud-body h1 {
+  font-size: 28px;
+  letter-spacing: -1px;
+  margin: 32px 0 16px;
+}
+.cloud-body :is(input, select) {
+  background: white;
+  border: 1px solid #d7dceb;
+  border-radius: 9px;
+  padding: 10px 13px;
+  max-width: 100%;
+  color: inherit;
+}
+.cloud-actions input[type='search'] {
+  flex: 1;
+  min-width: 180px;
+}
+.cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 16px;
+  margin: 25px 0;
+}
+.cloud-grid a,
+.cloud-body section {
+  background: white;
+  border: 1px solid #e1e4ef;
+  border-radius: 15px;
+  padding: 22px;
+}
+.cloud-grid a {
+  display: grid;
+  gap: 16px;
+  text-decoration: none;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.cloud-grid a:hover {
+  border-color: #8876ed;
+  box-shadow: 0 4px 20px #382c7d0d;
+}
+.cloud-grid a > svg {
+  color: #6651d5;
+  width: 28px;
+  height: 28px;
+}
+.cloud-home small,
+.cloud-home p {
+  color: #64718b;
+  line-height: 1.6;
+}
+.cloud-home [role='alert'] {
+  color: #b43945;
+}
+.cloud-body section {
+  margin-top: 32px;
+}
+.cloud-body h2 {
+  font-size: 17px;
+  margin: 0;
+}
+.cloud-person {
+  border-top: 1px solid #edf0f7;
+  padding-top: 12px;
+  margin-top: 15px;
+  overflow-wrap: anywhere;
+}

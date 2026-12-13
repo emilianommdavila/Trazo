@@ -2,6 +2,8 @@
 
 Editor colaborativo de modelos y diagramas. Requiere Node.js 22.13+ y un navegador moderno.
 
+**[Trazo Cloud](cloud/README.md)**: acceso privado con Google, espacios de trabajo, edición simultánea y despliegue opcional en Cloudflare. El servidor local sigue funcionando sin cuentas.
+
 ## Arquitectura empresarial
 
 Entrá en **Arquitectura** o elegí la perspectiva **Arquitectura empresarial**.

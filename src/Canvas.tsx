@@ -104,7 +104,8 @@ function usePresence(
       pending.current = {}
     }
     if (immediate) flush()
-    else if (timer.current === undefined) timer.current = window.setTimeout(flush, 35)
+    else if (timer.current === undefined)
+      timer.current = window.setTimeout(flush, room.account ? 60 : 35)
   }
   useEffect(() => {
     if (!room) return

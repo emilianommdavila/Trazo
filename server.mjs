@@ -126,7 +126,19 @@ const serve = dev
         server: {
           middlewareMode: true,
           hmr: { server },
-          fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.trazo/**', '**/*.sqlite*'] },
+          fs: {
+            deny: [
+              '.env',
+              '.env.*',
+              '**/.dev.vars*',
+              '**/.wrangler/**',
+              'wrangler.deploy.json',
+              '*.{crt,pem}',
+              '**/.git/**',
+              '**/.trazo/**',
+              '**/*.sqlite*',
+            ],
+          },
         },
       })
       .then((v) => v.middlewares)

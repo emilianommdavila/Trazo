@@ -92,10 +92,12 @@ export function StartSharing({ project }: { project: Project }) {
         <Popup close={() => setShow(false)}>
           <h2>Compartir «{project.name}»</h2>
           <p>
-            Se creará una copia colaborativa en este servidor. El original queda en tu navegador. Quien
-            tenga el enlace podrá editar la sala.
+            Se creará una copia colaborativa en este servidor. El original queda en tu navegador.
+            Quien tenga el enlace podrá editar la sala.
           </p>
-          {error && <p className="danger">No se pudo crear la sala. Verificá el servidor de Trazo.</p>}
+          {error && (
+            <p className="danger">No se pudo crear la sala. Verificá el servidor de Trazo.</p>
+          )}
           {busy ? (
             <p>Creando sala…</p>
           ) : (
@@ -122,13 +124,30 @@ export function StartSharing({ project }: { project: Project }) {
 }
 export function LiveProject({
   id,
+  account,
   children,
 }: {
   id: string
+  account?: { subject: string; name: string }
   children: (room: Room, p: Project, invite: boolean) => ReactNode
 }) {
-  const [host] = useState(() => location.search === '?join=1' && sessionStorage.getItem('host:' + id))
-  const [user, setUser] = useState<Profile | undefined>(() => (host ? JSON.parse(host) : undefined))
+  const [host] = useState(
+    () => location.search === '?join=1' && sessionStorage.getItem('host:' + id),
+  )
+  const [user, setUser] = useState<Profile | undefined>(() =>
+    account
+      ? {
+          name: account.name,
+          color:
+            palette[
+              Array.from(account.subject).reduce((sum, c) => sum + c.charCodeAt(0), 0) %
+                palette.length
+            ],
+        }
+      : host
+        ? JSON.parse(host)
+        : undefined,
+  )
   const [room, setRoom] = useState<Room>()
   const [project, setProject] = useState<Project>()
   const [slow, setSlow] = useState(false)
@@ -136,7 +155,7 @@ export function LiveProject({
     if (!user) return
     sessionStorage.removeItem('host:' + id)
     window.history.replaceState(null, '', `/#room=${id}`)
-    const session = new Room(id, user)
+    const session = new Room(id, user, account?.subject)
     setRoom(session)
     function refresh() {
       const p = session.snapshot()
@@ -151,7 +170,7 @@ export function LiveProject({
     }
   }, [user, id])
   useEffect(() => {
-    if (project) remember(id, project.name)
+    if (project && !account) remember(id, project.name)
   }, [id, project?.name])
   if (room && project) return children(room, project, !!host)
   return (
@@ -166,7 +185,9 @@ export function LiveProject({
         <h2>Proyecto compartido</h2>
         {user ? (
           <p>
-            {slow ? 'Sin conexión. Verificá el enlace y la red. Seguimos intentando…' : 'Abriendo sala…'}
+            {slow
+              ? 'Sin conexión. Verificá el enlace y la red. Seguimos intentando…'
+              : 'Abriendo sala…'}
           </p>
         ) : (
           <>
@@ -186,7 +207,15 @@ function avatar(user: Profile) {
     </div>
   )
 }
-export function People({ room, project, invite }: { room: Room; project: Project; invite: boolean }) {
+export function People({
+  room,
+  project,
+  invite,
+}: {
+  room: Room
+  project: Project
+  invite: boolean
+}) {
   const [show, setShow] = useState(invite)
   const [list, setList] = useState<Peer[]>(room.peers())
   const [online, setOnline] = useState(room.provider.synced)
@@ -255,7 +284,11 @@ export function People({ room, project, invite }: { room: Room; project: Project
       {show && (
         <Popup close={() => setShow(false)}>
           <h2>Compartir sala</h2>
-          <p>Quien tenga este enlace puede editar el proyecto mientras el servidor esté disponible.</p>
+          <p>
+            {room.account
+              ? 'Solo los miembros del espacio pueden editar. El propietario gestiona los accesos desde Mis proyectos.'
+              : 'Quien tenga este enlace puede editar el proyecto mientras el servidor esté disponible.'}
+          </p>
           {origins.length > 1 ? (
             <select
               aria-label="Dirección del servidor"
@@ -270,9 +303,11 @@ export function People({ room, project, invite }: { room: Room; project: Project
               ))}
             </select>
           ) : (
+            !room.account &&
             ['127.0.0.1', 'localhost'].includes(location.hostname) && (
               <p>
-                Solo en este equipo. Para usar la red local, iniciá con <code>npm.cmd run lan</code>.
+                Solo en este equipo. Para usar la red local, iniciá con <code>npm.cmd run lan</code>
+                .
               </p>
             )
           )}
@@ -309,7 +344,7 @@ export function People({ room, project, invite }: { room: Room; project: Project
               {title(peer)}
             </div>
           ))}
-          <a href="/">Volver a mis proyectos locales</a>
+          <a href="/">{room.account ? 'Mis proyectos' : 'Volver a mis proyectos locales'}</a>
         </Popup>
       )}
     </>

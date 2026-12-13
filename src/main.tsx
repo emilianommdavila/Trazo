@@ -921,7 +921,7 @@ function App({
               </button>
               <button onClick={() => location.assign('/')}>
                 <Folder />
-                Mis proyectos locales
+                {room.account ? 'Mis proyectos' : 'Mis proyectos locales'}
               </button>
             </div>
           )}
@@ -1435,7 +1435,17 @@ function authorKey(room?: Room) {
 const root = createRoot(document.getElementById('root')!)
 const roomId = location.hash.match(/^#room=([a-f0-9-]{36})$/)?.[1]
 window.addEventListener('hashchange', () => location.reload())
-if (roomId)
+if (import.meta.env.MODE === 'cloud') {
+  import('./Cloud').then(({ Cloud }) =>
+    root.render(
+      <Cloud id={roomId}>
+        {(room, p, invite) => (
+          <App room={room} invite={invite} initial={{ projects: [p], active: p.id }} />
+        )}
+      </Cloud>,
+    ),
+  )
+} else if (roomId)
   root.render(
     <LiveProject id={roomId}>
       {(room, p, invite) => (
