@@ -3,6 +3,8 @@ import * as Y from 'yjs'
 import * as sync from 'y-protocols/sync'
 import * as enc from 'lib0/encoding'
 import * as dec from 'lib0/decoding'
+import { resolve, restricted, mayChange } from '../src/access.ts'
+import { log } from './access.mjs'
 
 const limit = 16 * 1024 * 1024
 const chunk = 1024 * 1024
@@ -15,6 +17,49 @@ function packet(write) {
 
 // One object per project. No intervals: idle sockets may hibernate.
 export class ProjectRoom extends DurableObject {
+  policies = new WeakMap()
+  folders() {
+    const table = this.load().getMap('project').get('folders')
+    return table ? [...table.values()].map((f) => ({ id: f.get('id'), name: f.get('name') })) : []
+  }
+  async authorize(id, session) {
+    const member = await this.env.DB.prepare(
+      `SELECT u.email,s.expires,m.role,p.space,p.name FROM sessions s
+        JOIN users u USING(subject) JOIN members m ON u.email=m.email JOIN projects p ON m.space=p.space
+        WHERE p.id=? AND s.digest=? AND s.expires>?`,
+    )
+      .bind(id, session, Date.now())
+      .first()
+    if (!member) return
+    const rules = await this.env.DB.prepare(
+      'SELECT folder,role,direct FROM assigned WHERE project=? AND email=?',
+    )
+      .bind(id, member.email)
+      .all()
+    const policy = resolve(member.role, rules.results)
+    if (policy.role !== 'guest') return { ...member, policy }
+  }
+  // Validate the entire resulting transaction before touching the live document.
+  allowed(doc, bytes, policy) {
+    if (!restricted(policy)) return true
+    const input = dec.createDecoder(bytes)
+    dec.readVarUint(input)
+    const kind = dec.readVarUint(input)
+    if (kind === sync.messageYjsSyncStep1) return true
+    if (kind !== sync.messageYjsSyncStep2 && kind !== sync.messageYjsUpdate) return false
+    const trial = new Y.Doc()
+    try {
+      const root = trial.getMap('project')
+      Y.applyUpdate(trial, Y.encodeStateAsUpdate(doc))
+      const before = root.toJSON()
+      Y.applyUpdate(trial, dec.readVarUint8Array(input))
+      if (trial.store.pendingStructs || trial.store.pendingDs || trial.share.size !== 1)
+        return false
+      return mayChange(policy, before, root.toJSON())
+    } finally {
+      trial.destroy()
+    }
+  }
   constructor(ctx, env) {
     super(ctx, env)
     this.sql = ctx.storage.sql
@@ -88,6 +133,19 @@ export class ProjectRoom extends DurableObject {
         packet((out) => sync.writeUpdate(out, data)),
         source,
       )
+      const actor = source?.deserializeAttachment()
+      if (actor?.space && !actor.edited) {
+        source.serializeAttachment({ ...actor, edited: true })
+        this.ctx.waitUntil(
+          log(
+            this.env.DB,
+            actor.space,
+            actor.email,
+            'Primera modificación de la sesión',
+            actor.id,
+          ).run(),
+        )
+      }
     })
     this.doc = doc
     return doc
@@ -102,18 +160,20 @@ export class ProjectRoom extends DurableObject {
       id = req.headers.get('X-Project')
     // Serialize authorization and acceptance with concurrent revocations.
     return this.ctx.blockConcurrencyWhile(async () => {
-      const member = await this.env.DB.prepare(
-        `SELECT u.email,s.expires FROM sessions s
-        JOIN users u USING(subject) JOIN members m ON u.email=m.email JOIN projects p ON m.space=p.space
-        WHERE p.id=? AND s.digest=? AND s.expires>?`,
-      )
-        .bind(id, session, Date.now())
-        .first()
+      const member = await this.authorize(id, session)
       if (!member) return new Response('Sin acceso', { status: 403 })
       const doc = this.load()
       const [client, server] = Object.values(new WebSocketPair())
       this.ctx.acceptWebSocket(server)
-      server.serializeAttachment({ ...member, session, id })
+      server.serializeAttachment({
+        email: member.email,
+        space: member.space,
+        expires: member.expires,
+        session,
+        id,
+      })
+      this.policies.set(server, member.policy)
+      await log(this.env.DB, member.space, member.email, 'Proyecto abierto', member.name).run()
       const alarm = await this.ctx.storage.getAlarm()
       if (!alarm || alarm > member.expires) await this.ctx.storage.setAlarm(member.expires)
       server.send(packet((out) => sync.writeSyncStep1(out, doc)))
@@ -123,7 +183,9 @@ export class ProjectRoom extends DurableObject {
   }
   disconnect(key, value) {
     for (const ws of this.ctx.getWebSockets()) {
-      if (ws.deserializeAttachment()[key] === value) ws.close(4001, 'Acceso finalizado')
+      const current = ws.deserializeAttachment()[key]
+      if (Array.isArray(value) ? value.includes(current) : current === value)
+        ws.close(4001, 'Acceso finalizado')
     }
   }
   async alarm() {
@@ -137,7 +199,7 @@ export class ProjectRoom extends DurableObject {
   }
   async webSocketMessage(ws, message) {
     if (ws.readyState !== 1) return
-    const { expires, id } = ws.deserializeAttachment()
+    const { expires, id, session } = ws.deserializeAttachment()
     if (Date.now() >= expires) return ws.close(4001, 'Sesión vencida')
     if (typeof message === 'string' || message.byteLength > limit) return ws.close(1009)
     try {
@@ -147,7 +209,14 @@ export class ProjectRoom extends DurableObject {
       // Presence is ephemeral. Echo heartbeats but never persist cursor positions.
       if (type === 1) return this.send(bytes)
       if (type !== 0) return
+      let policy = this.policies.get(ws)
+      if (!policy) {
+        policy = (await this.authorize(id, session))?.policy
+        if (!policy || ws.readyState !== 1) return ws.close(4001, 'Acceso finalizado')
+        this.policies.set(ws, policy)
+      }
       const doc = this.load()
+      if (!this.allowed(doc, bytes, policy)) return ws.close(4003, 'Cambio sin permiso')
       const root = doc.getMap('project'),
         before = root.get('name')
       const reply = packet((out) => sync.readSyncMessage(input, out, doc, ws))

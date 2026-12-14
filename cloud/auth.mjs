@@ -55,9 +55,7 @@ export async function login(req, env) {
   }
   const email = payload.email.toLowerCase()
   const db = env.DB
-  const first = await db.prepare('SELECT space FROM members WHERE email=?').bind(email).first()
   const admin = env.ADMIN_EMAIL.trim().toLowerCase() === email
-  if (!first && !admin) return json('Pedile al propietario que habilite tu correo.', 403)
   const token = crypto.randomUUID() + crypto.randomUUID()
   const seconds = 86400
   const writes = [

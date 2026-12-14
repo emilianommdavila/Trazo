@@ -47,6 +47,7 @@ import { MinusCircle as MinusIcon } from 'lucide-react'
 import './style.css'
 import { LiveProject, People, StartSharing, recent } from './Collaboration'
 import type { Room } from './live'
+import { mayChange, restricted, names } from './access'
 import { schemaOf, createItem } from './model'
 import { allowed, erase } from './graph'
 import { Toolbox, Wizard, PaletteOptions, useKit, paletteKey, icon } from './Toolbox'
@@ -296,14 +297,14 @@ function App({
   function edit(fn: (project: Project) => void, key = '') {
     const merge = !!key && key === group.current
     if (!merge) eventGroup.current = uid()
-    const next = record(
-      p,
-      produce(p, (draft) => {
-        fn(draft)
-      }),
-      author,
-      eventGroup.current,
-    )
+    const changed = produce(p, (draft) => {
+      fn(draft)
+    })
+    if (room?.policy && !mayChange(room.policy, p, changed)) {
+      alert('Tu rol no permite este cambio. Consultá al administrador del espacio.')
+      return
+    }
+    const next = restricted(room?.policy) ? changed : record(p, changed, author, eventGroup.current)
     if (room) {
       room.apply(p, next, merge)
       group.current = key
@@ -323,6 +324,7 @@ function App({
       }, key)
   const change = changeFor(d)
   function history(back: boolean) {
+    if (restricted(room?.policy)) return
     if (room) {
       if (back) room.undo.undo()
       else room.undo.redo()
@@ -1022,14 +1024,14 @@ function App({
         <div className="spacer" />
         <button
           title="Deshacer (Ctrl+Z)"
-          disabled={room ? !room.undo.canUndo() : !past.current.length}
+          disabled={room ? restricted(room.policy) || !room.undo.canUndo() : !past.current.length}
           onClick={() => history(true)}
         >
           <Undo2 />
         </button>
         <button
           title="Rehacer (Ctrl+Y)"
-          disabled={room ? !room.undo.canRedo() : !future.current.length}
+          disabled={room ? restricted(room.policy) || !room.undo.canRedo() : !future.current.length}
           onClick={() => history(false)}
         >
           <Redo2 />
@@ -1038,6 +1040,12 @@ function App({
         <button className="export" title="Exportar proyecto JSON" onClick={download}>
           <Download /> <span>Exportar</span>
         </button>
+        {room?.policy && (
+          <small>
+            {names[room.policy.role]}
+            {Object.keys(room.policy.folders).length ? ' · Por paquete' : ''}
+          </small>
+        )}
         {room ? <People room={room} project={p} invite={invite} /> : <StartSharing project={p} />}
       </header>
       <Desk

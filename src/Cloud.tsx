@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
-import { Cloud as CloudIcon, Folder, Layers, LogOut, Plus, Upload, Users } from 'lucide-react'
+import { Cloud as CloudIcon, Folder, Layers, LogOut, Plus, Upload } from 'lucide-react'
+import { manage, writeModel, names, type Policy, type Role } from './access'
+import { Access } from './AccessPanel'
 import { LiveProject } from './Collaboration'
 import { createRoom } from './live'
 import { empty, importProject, type Project } from './model'
@@ -7,9 +9,9 @@ import './cloud.css'
 
 type Home = {
   user: { name: string; email: string; subject: string }
-  spaces: { id: string; name: string; role: 'owner' | 'editor' }[]
-  projects: { id: string; space: string; name: string; created: number }[]
-  members: { email: string; role: string; space: string }[]
+  spaces: { id: string; name: string; role: Role }[]
+  projects: { id: string; space: string; name: string; created: number; policy: Policy }[]
+  pending: string[]
 }
 type Challenge = { client: string; nonce: string }
 async function api(path: string, body?: string) {
@@ -80,7 +82,8 @@ export function Cloud({
   const [busy, wait] = useState(false)
   const [selected, select] = useState(localStorage.getItem('trazo-space') || '')
   const [filter, search] = useState('')
-  const [email, invite] = useState('')
+  const [request, ask] = useState(new URLSearchParams(location.search).get('request') || '')
+  const [requesting, toggleRequest] = useState(!!request)
   const file = useRef<HTMLInputElement>(null)
   async function refresh() {
     set(await api('home'))
@@ -112,9 +115,10 @@ export function Cloud({
       </div>
     )
   if ('client' in data) return <Login {...data} />
+  const project = data.projects.find((p) => p.id === id)
   if (id)
-    return data.projects.some((p) => p.id === id) ? (
-      <LiveProject id={id} account={data.user}>
+    return project ? (
+      <LiveProject id={id} account={{ ...data.user, policy: project.policy }}>
         {children}
       </LiveProject>
     ) : (
@@ -125,7 +129,7 @@ export function Cloud({
       </div>
     )
   const space = data.spaces.find((s) => s.id === selected) || data.spaces[0]
-  const owner = space?.role === 'owner'
+  const owner = manage(space?.role)
   const projects = data.projects.filter(
     (p) => p.space === space?.id && p.name.toLowerCase().includes(filter.toLowerCase()),
   )
@@ -133,7 +137,6 @@ export function Cloud({
     select(id)
     localStorage.setItem('trazo-space', id)
     search('')
-    invite('')
   }
   async function upload(p: Project) {
     const room = await createRoom(p, space.id)
@@ -196,11 +199,52 @@ export function Cloud({
           )}
         </div>
         {error && <p role="alert">{error}</p>}
+        {(!space || requesting) && !data.spaces.some((s) => s.id === request.trim()) && (
+          <section>
+            <h2>Solicitar acceso</h2>
+            <p>Ingresá el código de espacio que te compartió el administrador.</p>
+            <form
+              className="cloud-actions"
+              onSubmit={(e) => {
+                e.preventDefault()
+                run(async () => {
+                  await api('request?space=' + encodeURIComponent(request.trim()), '')
+                  await refresh()
+                })
+              }}
+            >
+              <input
+                required
+                placeholder="Código de espacio"
+                value={request}
+                onChange={(e) => ask(e.target.value)}
+              />
+              <button disabled={busy || data.pending.includes(request.trim())}>
+                {data.pending.includes(request.trim()) ? 'Solicitud pendiente' : 'Solicitar acceso'}
+              </button>
+            </form>
+          </section>
+        )}
         {!space ? (
-          <p>Pedile al propietario que te agregue a un espacio.</p>
+          <p>
+            {data.pending.length
+              ? 'Cuando aprueben tu solicitud, recargá la página.'
+              : 'También podés pedirle al propietario que te agregue directamente.'}
+          </p>
         ) : (
           <>
             <h1>Mis proyectos</h1>
+            <div className="cloud-actions">
+              <small>{space.role === 'guest' ? 'Acceso por proyecto' : names[space.role]}</small>
+              <button
+                onClick={() => {
+                  ask('')
+                  toggleRequest(true)
+                }}
+              >
+                Solicitar otro espacio
+              </button>
+            </div>
             <div className="cloud-actions">
               <input
                 type="search"
@@ -210,7 +254,7 @@ export function Cloud({
               />
               <button
                 className="primary"
-                disabled={busy}
+                disabled={busy || !writeModel(space.role)}
                 onClick={() => {
                   const title = prompt('Nombre del proyecto')?.trim()
                   if (title) run(() => upload(empty(title)))
@@ -219,7 +263,10 @@ export function Cloud({
                 <Plus />
                 Nuevo proyecto
               </button>
-              <button disabled={busy} onClick={() => file.current?.click()}>
+              <button
+                disabled={busy || !writeModel(space.role)}
+                onClick={() => file.current?.click()}
+              >
                 <Upload />
                 Importar JSON
               </button>
@@ -249,6 +296,7 @@ export function Cloud({
                 <a href={'/#room=' + p.id} key={p.id}>
                   <Folder />
                   <strong>{p.name}</strong>
+                  <small>{names[p.policy.role]}</small>
                   <small>
                     <CloudIcon />
                     Creado el {new Date(p.created).toLocaleDateString('es-AR')}
@@ -264,56 +312,12 @@ export function Cloud({
               </p>
             )}
             {owner && (
-              <section>
-                <h2>
-                  <Users /> Acceso al espacio
-                </h2>
-                <p>
-                  Los editores pueden ver y modificar todos los proyectos de este espacio. Habilitá
-                  su correo de Google y compartiles el enlace manualmente.
-                </p>
-                <form
-                  className="cloud-actions"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    run(async () => {
-                      await api('invite?space=' + space.id, email)
-                      invite('')
-                      await refresh()
-                    })
-                  }}
-                >
-                  <input
-                    type="email"
-                    required
-                    placeholder="Correo de Google"
-                    value={email}
-                    onChange={(e) => invite(e.target.value)}
-                  />
-                  <button disabled={busy}>Habilitar editor</button>
-                </form>
-                {data.members
-                  .filter((m) => m.space === space.id)
-                  .map((m) => (
-                    <div className="cloud-person" key={m.email}>
-                      {m.email} <small>{m.role === 'owner' ? 'Propietario' : 'Editor'}</small>
-                      {m.role === 'editor' && (
-                        <button
-                          disabled={busy}
-                          onClick={() => {
-                            if (confirm(`¿Quitar el acceso de ${m.email} a todo el espacio?`))
-                              run(async () => {
-                                await api('remove?space=' + space.id, m.email)
-                                await refresh()
-                              })
-                          }}
-                        >
-                          Quitar acceso
-                        </button>
-                      )}
-                    </div>
-                  ))}
-              </section>
+              <Access
+                key={space.id}
+                space={space}
+                api={api}
+                projects={data.projects.filter((p) => p.space === space.id)}
+              />
             )}
           </>
         )}

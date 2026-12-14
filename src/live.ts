@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import type { Policy } from './access'
 import { WebsocketProvider } from 'y-websocket'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import {
@@ -147,6 +148,7 @@ export class Room {
     id: string,
     user: Profile,
     readonly account?: string,
+    readonly policy?: Policy,
   ) {
     this.id = id
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
@@ -160,6 +162,14 @@ export class Room {
     )
     this.provider.awareness.setLocalState({ user, diagram: '', nodes: [] })
     this.provider.on('connection-close', (event: CloseEvent | null) => {
+      if (account && event?.code === 4003) {
+        this.provider.disconnect()
+        alert(
+          'El servidor rechazó un cambio por permisos. Se volverá a cargar la versión compartida.',
+        )
+        void this.cache.clearData().finally(() => location.replace('/'))
+        return
+      }
       if (account && event?.code === 4001) {
         this.provider.disconnect()
         location.replace('/')

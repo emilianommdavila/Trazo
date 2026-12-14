@@ -99,3 +99,37 @@
   margin-top: 15px;
   overflow-wrap: anywhere;
 }
+.access-panel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.access-panel nav {
+  margin: 14px 0;
+  border-bottom: 1px solid #dee4f1;
+  padding-bottom: 10px;
+}
+.access-panel [aria-pressed='true'] {
+  background: #edeafe;
+  color: #5540c2;
+}
+.access-panel .cloud-actions {
+  margin: 10px 0;
+}
+.access-panel .cloud-actions input {
+  flex: 1;
+  min-width: 170px;
+}
+.access-panel .cloud-person select {
+  margin-left: auto;
+}
+.access-panel .cloud-person select + button {
+  margin-left: 0;
+}
+.access-panel [role='status'] {
+  color: #176859;
+}
+.access-panel a {
+  color: #5540c2;
+}

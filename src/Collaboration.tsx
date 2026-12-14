@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { Users, Check, Copy, Radio, WifiOff, Layers } from 'lucide-react'
 import { Room, createRoom, type Profile, type Peer } from './live'
 import type { Project } from './model'
+import type { Policy } from './access'
 
 const palette = ['#6650d9', '#0879c9', '#d14b74', '#02866b', '#be5713', '#a044c1']
 function preferences(): Profile {
@@ -128,7 +129,7 @@ export function LiveProject({
   children,
 }: {
   id: string
-  account?: { subject: string; name: string }
+  account?: { subject: string; name: string; policy: Policy }
   children: (room: Room, p: Project, invite: boolean) => ReactNode
 }) {
   const [host] = useState(
@@ -155,7 +156,7 @@ export function LiveProject({
     if (!user) return
     sessionStorage.removeItem('host:' + id)
     window.history.replaceState(null, '', `/#room=${id}`)
-    const session = new Room(id, user, account?.subject)
+    const session = new Room(id, user, account?.subject, account?.policy)
     setRoom(session)
     function refresh() {
       const p = session.snapshot()
@@ -286,7 +287,7 @@ export function People({
           <h2>Compartir sala</h2>
           <p>
             {room.account
-              ? 'Solo los miembros del espacio pueden editar. El propietario gestiona los accesos desde Mis proyectos.'
+              ? 'El enlace respeta los permisos del proyecto. Los accesos se administran en Mis proyectos → Acceso al espacio.'
               : 'Quien tenga este enlace puede editar el proyecto mientras el servidor esté disponible.'}
           </p>
           {origins.length > 1 ? (
